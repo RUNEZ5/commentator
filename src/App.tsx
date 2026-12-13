@@ -35,7 +35,9 @@ export default function App() {
   const [keyLabel, setKeyLabel] = useState("Основной проект");
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [activeKey, setActiveKey] = useState<KeyInfo | null>(null);
-  const [keyBusy, setKeyBusy] = useState(false);\n  const [keyTest, setKeyTest] = useState<{ state: "idle" | "checking" | "valid" | "error"; message: string }>({ state: "idle", message: "" });\n  const [addingVideo, setAddingVideo] = useState(false);
+  const [keyBusy, setKeyBusy] = useState(false);
+  const [keyTest, setKeyTest] = useState<{ state: "idle" | "checking" | "valid" | "error"; message: string }>({ state: "idle", message: "" });
+  const [addingVideo, setAddingVideo] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const accountFileRef = useRef<HTMLInputElement>(null);
 
@@ -60,7 +62,13 @@ export default function App() {
     if (result.ok && result.info) { setActiveKey(result.info); setApiKeyInput(""); setNotice("Активный API-ключ сохранён в защищённом хранилище Windows."); }
     else setNotice(result.message || "Не удалось сохранить API-ключ.");
   }
-  async function testApiKey() {\n    if (!activeKey || !window.commentatorKeys) return;\n    setKeyTest({ state: "checking", message: "Проверяем доступ к YouTube Data API…" });\n    const result = await window.commentatorKeys.validate();\n    setKeyTest({ state: result.ok ? "valid" : "error", message: result.message });\n  }\n  async function clearApiKey() {
+  async function testApiKey() {
+    if (!activeKey || !window.commentatorKeys) return;
+    setKeyTest({ state: "checking", message: "Проверяем доступ к YouTube Data API…" });
+    const result = await window.commentatorKeys.validate();
+    setKeyTest({ state: result.ok ? "valid" : "error", message: result.message });
+  }
+  async function clearApiKey() {
     if (!window.commentatorKeys) return;
     setKeyBusy(true); const result = await window.commentatorKeys.clear(); setKeyBusy(false);
     if (result.ok) { setActiveKey(null); setApiKeyInput(""); setNotice("Активный ключ удалён."); }
@@ -96,7 +104,8 @@ export default function App() {
     if (!file || !selectedVideo) return;
     const reader = new FileReader();
     reader.onload = () => {
-      const lines = String(reader.result || "").split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+      const lines = String(reader.result || "").split(/\r?
+/).map(x => x.trim()).filter(Boolean);
       setComments(old => ({ ...old, [selectedVideo]: lines }));
       setNotice("Загружено комментариев: " + lines.length);
     };
@@ -106,7 +115,7 @@ export default function App() {
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
-      const lines = String(reader.result || "").split(/\\r?\\n/).map(x => x.trim()).filter(Boolean);
+      const lines = String(reader.result || "").split(/\r?\n/).map(x => x.trim()).filter(Boolean);
       const parsed = lines.map(line => {
         const email = line.split("|", 1)[0].trim().toLowerCase();
         return /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email) ? email : "";
