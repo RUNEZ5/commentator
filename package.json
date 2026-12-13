@@ -1,7 +1,7 @@
 {
   "name": "commentator",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.0.1",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
@@ -17,7 +17,8 @@
     "vite": "latest",
     "react": "latest",
     "react-dom": "latest",
-    "lucide-react": "latest"
+    "lucide-react": "latest",
+    "electron-updater": "^6.6.2"
   },
   "devDependencies": {
     "typescript": "latest",
@@ -31,11 +32,24 @@
   "build": {
     "appId": "com.runez5.commentator",
     "productName": "Commentator",
-    "directories": {"output": "release"},
-    "files": ["dist/**/*", "electron/**/*", "package.json"],
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "package.json"
+    ],
     "asar": true,
     "win": {
-      "target": [{"target": "nsis", "arch": ["x64"]}]
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
     },
     "nsis": {
       "oneClick": false,
@@ -43,7 +57,15 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "Commentator"
-    }
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "RUNEZ5",
+        "repo": "commentator",
+        "releaseType": "release"
+      }
+    ]
   },
   "description": "Desktop workspace for organizing YouTube video comment drafts and publishing schedules.",
   "author": "RUNEZ5"
