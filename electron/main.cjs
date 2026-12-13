@@ -81,7 +81,7 @@ ipcMain.handle("keys:save", async (_event, label, key) => {
   if (!safeStorage.isEncryptionAvailable()) return { ok: false, message: "Шифрование Windows недоступно. Ключ не сохранён." };
   if (typeof key !== "string" || key.trim().length < 10) return { ok: false, message: "Проверьте API-ключ." };
   try {
-    const info = { label: String(label || "Основной проект").slice(0, 80), last4: key.slice(-4) };
+    const info = { label: String(label || "Основной проект").slice(0, 80), last4: key.trim().slice(-4) };
     await fs.writeFile(keyStorePath(), safeStorage.encryptString(key.trim()));
     await fs.writeFile(keyMetaPath(), JSON.stringify(info), { mode: 0o600 });
     return { ok: true, info };
