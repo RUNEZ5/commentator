@@ -2,7 +2,8 @@ const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("commentatorAccounts", {
   list: () => ipcRenderer.invoke("oauth:list"),
   connect: clientId => ipcRenderer.invoke("oauth:connect", clientId),
-  disconnect: accountId => ipcRenderer.invoke("oauth:disconnect", accountId)
+  disconnect: accountId => ipcRenderer.invoke("oauth:disconnect", accountId),
+  publishComment: (accountId, channelId, videoId, commentText) => ipcRenderer.invoke("youtube:publish-comment", accountId, channelId, videoId, commentText)
 });
 contextBridge.exposeInMainWorld("commentatorKeys", {
   get: () => ipcRenderer.invoke("keys:get"),
