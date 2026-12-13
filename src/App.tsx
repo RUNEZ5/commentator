@@ -125,8 +125,7 @@ export default function App() {
     if (!file || !selectedVideo) return;
     const reader = new FileReader();
     reader.onload = () => {
-      const lines = String(reader.result || "").split(/\r?
-/).map(x => x.trim()).filter(Boolean);
+      const lines = String(reader.result || "").split(/\r?\n/).map(x => x.trim()).filter(Boolean);
       setComments(old => ({ ...old, [selectedVideo]: lines }));
       setNotice("Загружено комментариев: " + lines.length);
     };
