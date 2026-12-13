@@ -18,7 +18,7 @@ function createUpdateWindow() {
     width: 520, height: 360, resizable: false, minimizable: false,
     maximizable: false, title: "Обновление Commentator",
     backgroundColor: "#f5f4f0", autoHideMenuBar: true,
-    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true }
+    webPreferences: { preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, nodeIntegration: false, sandbox: true }
   });
   updateWindow.loadFile(path.join(__dirname, "updater.html"));
   updateWindow.on("closed", () => { updateWindow = null; });
