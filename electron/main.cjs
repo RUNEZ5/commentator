@@ -46,7 +46,34 @@ function createWindow() {
 }
 
 
-ipcMain.handle("keys:get", async () => {
+
+async function readActiveApiKey() {
+  const encrypted = await fs.readFile(keyStorePath());
+  return safeStorage.decryptString(encrypted);
+}
+function youtubeErrorMessage(status, reason, message) {
+  if (reason === "quotaExceeded" || reason === "dailyLimitExceeded" || reason === "dailyLimitExceededUnreg") {
+    return { message: "Дневная квота YouTube Data API исчерпана. Замените ключ вручную или дождитесь сброса.", quotaExceeded: true };
+  }
+  if (reason === "keyInvalid" || status === 400) return { message: "API-ключ недействителен. Проверьте его в Google Cloud Console." };
+  if (reason === "accessNotConfigured") return { message: "YouTube Data API v3 не включён в этом проекте Google Cloud." };
+  if (reason === "ipRefererBlocked" || reason === "refererBlocked" || reason === "ipAddressBlocked") return { message: "Ключ заблокирован ограничениями. Проверьте ограничения API-ключа в Google Cloud Console." };
+  if (reason === "forbidden") return { message: "Доступ запрещён. Проверьте разрешения и ограничения API-ключа." };
+  return { message: message || "Ошибка YouTube API (" + status + ")." };
+}
+async function youtubeApiRequest(resource, params) {
+  const key = await readActiveApiKey();
+  const query = new URLSearchParams({ ...params, key });
+  const response = await fetch("https://youtube.googleapis.com/youtube/v3/" + resource + "?" + query.toString());
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error = data && data.error;
+    const detail = error && error.errors && error.errors[0];
+    return { ok: false, ...youtubeErrorMessage(response.status, detail && detail.reason, error && error.message) };
+  }
+  return { ok: true, data };
+}
+\nipcMain.handle("keys:get", async () => {
   try { const meta = JSON.parse(await fs.readFile(keyMetaPath(), "utf8")); return meta; }
   catch { return null; }
 });
@@ -60,7 +87,7 @@ ipcMain.handle("keys:save", async (_event, label, key) => {
     return { ok: true, info };
   } catch { return { ok: false, message: "Не удалось записать ключ в защищённое хранилище." }; }
 });
-ipcMain.handle("keys:clear", async () => {
+ipcMain.handle("keys:validate", async () => {\n  try {\n    const result = await youtubeApiRequest("videos", { part: "id", id: "dQw4w9WgXcQ" });\n    return result.ok ? { ok: true, message: "Ключ работает: YouTube Data API v3 доступен." } : { ok: false, message: result.message, quotaExceeded: result.quotaExceeded };\n  } catch { return { ok: false, message: "Не удалось проверить ключ. Проверьте подключение к интернету и наличие сохранённого ключа." }; }\n});\nipcMain.handle("youtube:get-video", async (_event, videoId) => {\n  if (typeof videoId !== "string" || !/^[a-zA-Z0-9_-]{11}$/.test(videoId)) return { ok: false, message: "Некорректный ID видео." };\n  try {\n    const result = await youtubeApiRequest("videos", { part: "snippet", id: videoId });\n    if (!result.ok) return result;\n    const video = result.data.items && result.data.items[0];\n    if (!video) return { ok: false, message: "Видео не найдено или недоступно для просмотра." };\n    return { ok: true, title: video.snippet.title };\n  } catch { return { ok: false, message: "Не удалось связаться с YouTube API. Проверьте интернет-соединение." }; }\n});\nipcMain.handle("keys:clear", async () => {
   try { await fs.rm(keyStorePath(), { force: true }); await fs.rm(keyMetaPath(), { force: true }); return { ok: true }; }
   catch { return { ok: false, message: "Не удалось удалить ключ." }; }
 });
