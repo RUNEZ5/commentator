@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Обновление Commentator</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f4f0;color:#242521;font:14px Segoe UI,Arial,sans-serif;display:grid;place-items:center;height:100vh}
+main{width:100%;padding:38px;text-align:center}.logo{width:54px;height:54px;border-radius:16px;background:#252720;color:white;display:grid;place-items:center;margin:0 auto 20px;font-size:25px;font-weight:700}
+h1{font-size:22px;margin:0 0 10px}p{color:#77796f;line-height:1.55;margin:0 auto 26px;max-width:380px}.track{height:9px;border-radius:20px;background:#e4e2db;overflow:hidden}.bar{height:100%;width:0;background:#5d7659;transition:width .25s}.status{margin-top:14px;color:#686a61;font-size:13px}.percent{font-weight:700;color:#35372f;margin-top:8px}
+</style></head><body><main><div class="logo">C</div><h1>Обновление Commentator</h1><p id="message">Подготавливаем обновление… Не закрывайте это окно.</p><div class="track"><div class="bar" id="bar"></div></div><div class="percent" id="percent">0%</div><div class="status">После установки приложение запустится автоматически.</div></main>
+<script>
+if (window.commentatorUpdater) window.commentatorUpdater.onStatus(status => {
+ document.getElementById("message").textContent=status.message||"Выполняется обновление…";
+ if (typeof status.percent==="number") { document.getElementById("bar").style.width=Math.max(0,Math.min(100,status.percent))+"%"; document.getElementById("percent").textContent=Math.round(status.percent)+"%"; }
+});
+</script></body></html>
