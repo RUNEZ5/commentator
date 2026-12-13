@@ -2,14 +2,8 @@ name: Build Windows installer
 
 on:
   workflow_dispatch:
-    inputs:
-      tag:
-        description: "Release tag (for example v1.0.1)"
-        required: true
-        default: "v1.0.1"
   push:
     branches: [main]
-    tags: ["v*"]
 
 permissions:
   contents: write
@@ -20,12 +14,29 @@ jobs:
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
           node-version: 22
       - name: Install dependencies
         run: npm install
+      - name: Create version tag for updater release
+        shell: pwsh
+        run: |
+          $version = node -p "require('./package.json').version"
+          $tag = "v$version"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin --tags
+          git rev-parse --verify "refs/tags/$tag" 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            git tag $tag
+            git push origin "refs/tags/$tag"
+          } else {
+            Write-Host "Tag $tag already exists."
+          }
       - name: Build and publish Windows updater release
         env:
           GH_TOKEN: ${{ github.token }}
