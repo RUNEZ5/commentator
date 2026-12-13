@@ -6,7 +6,7 @@ type Account = { id: string; email: string; label: string; channels: string[] };
 type OAuthAccount = { id: string; email: string; name: string; connectedAt: string; channels: { id: string; title: string; customUrl: string; thumbnail: string }[] };
 type Tab = "videos" | "comments" | "accounts" | "timings" | "quota";
 type KeyInfo = { label: string; last4: string };
-declare global { interface Window { commentatorAccounts?: { list: () => Promise<OAuthAccount[]>; connect: (clientId: string) => Promise<{ ok: boolean; message?: string; account?: OAuthAccount }>; disconnect: (accountId: string) => Promise<{ ok: boolean }> }; commentatorKeys?: { get: () => Promise<KeyInfo | null>; save: (label: string, key: string) => Promise<{ ok: boolean; message?: string; info?: KeyInfo }>; clear: () => Promise<{ ok: boolean; message?: string }>; validate: () => Promise<{ ok: boolean; message: string; quotaExceeded?: boolean }>; getVideo: (videoId: string) => Promise<{ ok: boolean; title?: string; message?: string; quotaExceeded?: boolean }> }; commentatorUpdater?: { check: () => Promise<{ ok: boolean; message?: string }>; onStatus: (callback: (status: { state: string; message: string; percent?: number }) => void) => () => void } } }
+declare global { interface Window { commentatorAccounts?: { list: () => Promise<OAuthAccount[]>; connect: (clientId: string) => Promise<{ ok: boolean; message?: string; account?: OAuthAccount }>; disconnect: (accountId: string) => Promise<{ ok: boolean }>; publishComment: (accountId: string, channelId: string, videoId: string, commentText: string) => Promise<{ ok: boolean; message: string; commentId?: string }> }; commentatorKeys?: { get: () => Promise<KeyInfo | null>; save: (label: string, key: string) => Promise<{ ok: boolean; message?: string; info?: KeyInfo }>; clear: () => Promise<{ ok: boolean; message?: string }>; validate: () => Promise<{ ok: boolean; message: string; quotaExceeded?: boolean }>; getVideo: (videoId: string) => Promise<{ ok: boolean; title?: string; message?: string; quotaExceeded?: boolean }> }; commentatorUpdater?: { check: () => Promise<{ ok: boolean; message?: string }>; onStatus: (callback: (status: { state: string; message: string; percent?: number }) => void) => () => void } } }
 const initialVideos: Video[] = [];
 const initialAccounts: Account[] = [];
 
@@ -36,6 +36,10 @@ export default function App() {
   const [oauthClientId, setOauthClientId] = useState(() => localStorage.getItem("commentator.oauthClientId") || "");
   const [connectedAccounts, setConnectedAccounts] = useState<OAuthAccount[]>([]);
   const [accountConnectBusy, setAccountConnectBusy] = useState(false);
+  const [publishAccountId, setPublishAccountId] = useState("");
+  const [publishChannelId, setPublishChannelId] = useState("");
+  const [publishCommentIndex, setPublishCommentIndex] = useState(0);
+  const [publishBusy, setPublishBusy] = useState(false);
   const [keyLabel, setKeyLabel] = useState("Основной проект");
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [activeKey, setActiveKey] = useState<KeyInfo | null>(null);
@@ -74,6 +78,18 @@ export default function App() {
     if (result.ok) setConnectedAccounts(old => old.filter(a => a.id !== accountId));
   }
 
+  async function publishSelectedComment() {
+    const list = comments[selectedVideo] || [];
+    const account = connectedAccounts.find(item => item.id === publishAccountId) || connectedAccounts[0];
+    const channelId = publishChannelId || account?.channels[0]?.id || "";
+    const text = list[publishCommentIndex];
+    if (!selectedVideo || !account || !channelId || !text) { setNotice("Выберите видео, подключённый Google-аккаунт, канал и комментарий."); return; }
+    if (!window.commentatorAccounts) { setNotice("Публикация доступна в установленной Windows-версии."); return; }
+    setPublishBusy(true);
+    const result = await window.commentatorAccounts.publishComment(account.id, channelId, selectedVideo, text);
+    setPublishBusy(false);
+    setNotice(result.message || (result.ok ? "Комментарий отправлен." : "Не удалось отправить комментарий."));
+  }
   async function saveApiKey() {
     if (!apiKeyInput.trim()) { setNotice("Введите API-ключ Google Cloud."); return; }
     if (!window.commentatorKeys) { setNotice("Защищённое хранилище доступно в установленной Windows-версии."); return; }
@@ -186,11 +202,24 @@ export default function App() {
           <div className="section-head"><div><h2>Ваши проекты</h2><p>{videos.length ? "Выберите видео, чтобы перейти к его материалам." : "Здесь появятся добавленные видео."}</p></div><div className="search-box"><Search size={16}/><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Найти проект"/></div></div>
           {filteredVideos.length ? <div className="video-grid">{filteredVideos.map(v => <article className={"video-card " + (selectedVideo === v.id ? "selected" : "")} key={v.id} onClick={() => setSelectedVideo(v.id)}><div className="video-cover"><div className="cover-icon"><Film size={25}/></div><span>YOUTUBE PROJECT</span><button className="more" onClick={e => { e.stopPropagation(); setVideos(old => old.filter(x => x.id !== v.id)); if (selectedVideo === v.id) setSelectedVideo(""); }}><Trash2 size={15}/></button></div><div className="video-info"><b>{v.title}</b><span>{v.added} <i/> {(comments[v.id] || []).length} комментариев</span><a href={v.url} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()}>Открыть видео <ArrowUpRight size={13}/></a></div></article>)}</div> : <Empty icon={<Film/>} title="Пока нет видео" text="Добавьте ссылку выше, чтобы создать первый проект."/>}
         </>}
-        {tab === "comments" && <><section className="panel"><div className="panel-title"><div><h2>Библиотека комментариев</h2><p>Каждая непустая строка текстового файла станет отдельным комментарием.</p></div><span className="soft-tag"><FileText size={13}/> TXT импорт</span></div><label className="field-label">Выберите видео</label><select className="select" value={selectedVideo} onChange={e => setSelectedVideo(e.target.value)}><option value="">Выберите проект…</option>{videos.map(v => <option key={v.id} value={v.id}>{v.title}</option>)}</select><div className="upload-zone" onClick={() => selectedVideo && fileRef.current?.click()}><input ref={fileRef} type="file" accept=".txt,text/plain" hidden onChange={e => importComments(e.target.files?.[0])}/><div className="upload-icon"><Upload size={20}/></div><b>Нажмите, чтобы загрузить TXT-файл</b><span>UTF-8 · один комментарий на строку</span></div></section>{activeVideo && <section className="panel list-panel"><div className="panel-title"><div><h2>{activeVideo.title}</h2><p>Загруженные строки комментариев</p></div><span className="count-pill">{(comments[selectedVideo] || []).length} шт.</span></div>{(comments[selectedVideo] || []).length ? <div className="comment-list">{(comments[selectedVideo] || []).map((c, i) => <div className="comment-row" key={i}><span>{String(i + 1).padStart(2, "0")}</span><p>{c}</p></div>)}</div> : <Empty icon={<MessageSquareText/>} title="Комментариев пока нет" text="Загрузите текстовый файл, чтобы наполнить проект."/>}</section>}</>}
+        {tab === "comments" && <><section className="panel"><div className="panel-title"><div><h2>Библиотека комментариев</h2><p>Каждая непустая строка текстового файла станет отдельным комментарием.</p></div><span className="soft-tag"><FileText size={13}/> TXT импорт</span></div><label className="field-label">Выберите видео</label><select className="select" value={selectedVideo} onChange={e => setSelectedVideo(e.target.value)}><option value="">Выберите проект…</option>{videos.map(v => <option key={v.id} value={v.id}>{v.title}</option>)}</select><div className="upload-zone" onClick={() => selectedVideo && fileRef.current?.click()}><input ref={fileRef} type="file" accept=".txt,text/plain" hidden onChange={e => importComments(e.target.files?.[0])}/><div className="upload-icon"><Upload size={20}/></div><b>Нажмите, чтобы загрузить TXT-файл</b><span>UTF-8 · один комментарий на строку</span></div></section><section className="panel">
+            <div className="panel-title"><div><h2>Опубликовать один комментарий</h2><p>Публикация выполняется только после нажатия кнопки. Автоматическая отправка очереди и переключение аккаунтов не выполняются.</p></div><span className="soft-tag"><ShieldCheck size={13}/> Ручное подтверждение</span></div>
+            <label className="field-label">Видео</label>
+            <select className="select" value={selectedVideo} onChange={e => setSelectedVideo(e.target.value)}><option value="">Выберите проект…</option>{videos.map(v => <option key={v.id} value={v.id}>{v.title}</option>)}</select>
+            <label className="field-label">Google-аккаунт</label>
+            <select className="select" value={publishAccountId || connectedAccounts[0]?.id || ""} onChange={e => { setPublishAccountId(e.target.value); setPublishChannelId(""); }}><option value="">Выберите подключение…</option>{connectedAccounts.map(a => <option key={a.id} value={a.id}>{a.email}</option>)}</select>
+            <label className="field-label">Канал YouTube</label>
+            <select className="select" value={publishChannelId || (connectedAccounts.find(a => a.id === (publishAccountId || connectedAccounts[0]?.id))?.channels[0]?.id || "")} onChange={e => setPublishChannelId(e.target.value)}><option value="">Выберите канал…</option>{(connectedAccounts.find(a => a.id === (publishAccountId || connectedAccounts[0]?.id))?.channels || []).map(ch => <option key={ch.id} value={ch.id}>{ch.title}</option>)}</select>
+            <label className="field-label">Комментарий из TXT</label>
+            <select className="select" value={String(publishCommentIndex)} onChange={e => setPublishCommentIndex(Number(e.target.value))}><option value="">Выберите комментарий…</option>{(comments[selectedVideo] || []).map((text, i) => <option key={i} value={i}>{String(i + 1).padStart(2, "0")} · {text.slice(0, 90)}</option>)}</select>
+            {(comments[selectedVideo] || [])[publishCommentIndex] && <div className="comment-row"><span>{String(publishCommentIndex + 1).padStart(2, "0")}</span><p>{comments[selectedVideo][publishCommentIndex]}</p></div>}
+            <button className="primary-button" style={{marginTop:16}} onClick={publishSelectedComment} disabled={publishBusy || !connectedAccounts.length || !(comments[selectedVideo] || []).length || !selectedVideo}><Play size={16}/>{publishBusy ? "Отправляем…" : "Опубликовать выбранный комментарий"}</button>
+            <p className="field-note">Перед отправкой проверьте видео, канал и текст. YouTube может отклонить комментарий, если комментарии отключены, действуют ограничения аккаунта или исчерпана квота.</p>
+          </section>{activeVideo && <section className="panel list-panel"><div className="panel-title"><div><h2>{activeVideo.title}</h2><p>Загруженные строки комментариев</p></div><span className="count-pill">{(comments[selectedVideo] || []).length} шт.</span></div>{(comments[selectedVideo] || []).length ? <div className="comment-list">{(comments[selectedVideo] || []).map((c, i) => <div className="comment-row" key={i}><span>{String(i + 1).padStart(2, "0")}</span><p>{c}</p></div>)}</div> : <Empty icon={<MessageSquareText/>} title="Комментариев пока нет" text="Загрузите текстовый файл, чтобы наполнить проект."/>}</section>}</>}
         {tab === "accounts" && <>
           <section className="panel">
             <div className="panel-title"><div><h2>Подключение Google</h2><p>Войдите в Google через системный браузер. Пароль приложение не получает и не хранит.</p></div><span className="soft-tag"><ShieldCheck size={13}/> OAuth 2.0</span></div>
-            <div className="oauth-note"><ShieldCheck size={19}/><div><b>Официальная авторизация Google</b><p>Нужен OAuth Client ID типа Desktop app из вашего проекта Google Cloud. Приложение запросит только профиль email и read-only доступ к YouTube-каналам. Публикация комментариев этим разрешением не выполняется.</p></div></div>
+            <div className="oauth-note"><ShieldCheck size={19}/><div><b>Официальная авторизация Google</b><p>Нужен OAuth Client ID типа Desktop app из вашего проекта Google Cloud. Приложение запросит доступ к YouTube для публикации выбранного комментария. Пароль Google не передаётся приложению.</p></div></div>
             <label className="field-label">Google OAuth Client ID</label>
             <input className="text-input" value={oauthClientId} onChange={e => setOauthClientId(e.target.value)} placeholder="123456789-....apps.googleusercontent.com"/>
             <button className="primary-button" style={{marginTop:14}} onClick={connectGoogle} disabled={accountConnectBusy}><ShieldCheck size={16}/>{accountConnectBusy ? "Ожидаем вход в Google…" : "Войти через Google"}</button>
