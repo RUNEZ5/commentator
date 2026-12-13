@@ -1,29 +1,41 @@
 # Commentator
 
-A calm, desktop-first workspace for organizing YouTube video projects, comment drafts, Google channel profiles, and a publication planning queue.
+Desktop workspace for organizing YouTube video projects, comment drafts, Google channel profiles, and a publication planning queue.
 
-## Run locally
+## Desktop app development
+
+Requirements: Node.js 22+ and npm.
 
 ```bash
 npm install
-npm run dev
+npm run app:dev
 ```
 
-## Current prototype
+## Build installers
+
+```bash
+npm run app:win
+npm run app:mac
+npm run app:linux
+```
+
+Installers are written to `release/`.
+
+## GitHub Release
+
+The GitHub Actions workflow builds Windows (x64 NSIS EXE), macOS (DMG), and Linux (AppImage). Run it from Actions → Build installers → Run workflow, keeping the default tag `v1.0.0`, or push a version tag such as `v1.0.0`. After all platform builds succeed, the workflow creates a GitHub Release and attaches the installers.
+
+## Current functionality
 
 - Four sections: Videos, Comments, Accounts, Timings.
 - Up to 10 video project profiles.
 - Import one-comment-per-line TXT files.
-- Local persistence in browser storage.
-- Google account/channel profile placeholders, including a model for multiple channels per Google identity.
+- Browser-local persistence (stored in the Electron app profile on desktop).
+- Account/channel profile placeholders.
 - Interval planner UI for a manually reviewed workflow.
 
-## Important implementation notes
+## Production integration still required
 
-This prototype does **not** store Google passwords, automate account rotation, or mass-post comments. Production Google integration should use OAuth 2.0 and the official YouTube Data API, with explicit user review and compliance with YouTube policies. Brand Accounts should be represented as channels available to the authorized Google identity, not as separate password records.
+The account form is currently a local placeholder, not a live Google OAuth connection. A production integration needs a Google Cloud project, OAuth consent configuration, secure token handling, and YouTube Data API implementation.
 
-The current account form is a local placeholder, not a live Google OAuth flow. Add a Google Cloud project, configure OAuth consent and authorized redirect URIs, and implement a secure backend before enabling channel actions.
-
-## Stack
-
-React, TypeScript, Vite, Lucide icons.
+This app does not store Google passwords, rotate accounts, or mass-post comments. Use official OAuth and explicit review for channel actions.
