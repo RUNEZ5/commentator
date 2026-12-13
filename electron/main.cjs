@@ -1,4 +1,6 @@
 const { app, BrowserWindow, shell, ipcMain, safeStorage } = require("electron");
+const crypto = require("node:crypto");
+const http = require("node:http");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const { autoUpdater } = require("electron-updater");
@@ -8,6 +10,28 @@ let updateWindow;
 let updateInProgress = false;
 const keyStorePath = () => path.join(app.getPath("userData"), "active-api-key.enc");
 const keyMetaPath = () => path.join(app.getPath("userData"), "active-api-key-meta.json");
+const oauthStorePath = () => path.join(app.getPath("userData"), "google-accounts.enc");
+async function readOAuthAccounts() {
+  try { const encrypted = await fs.readFile(oauthStorePath()); return JSON.parse(safeStorage.decryptString(encrypted)); }
+  catch { return []; }
+}
+async function writeOAuthAccounts(accounts) {
+  if (!safeStorage.isEncryptionAvailable()) throw new Error("Защищённое хранилище Windows недоступно.");
+  await fs.writeFile(oauthStorePath(), safeStorage.encryptString(JSON.stringify(accounts)));
+}
+async function fetchYoutubeChannels(accessToken) {
+  const channels = []; let pageToken = "";
+  do {
+    const params = new URLSearchParams({ part: "snippet,contentDetails", mine: "true", maxResults: "50" });
+    if (pageToken) params.set("pageToken", pageToken);
+    const response = await fetch("https://youtube.googleapis.com/youtube/v3/channels?" + params, { headers: { Authorization: "Bearer " + accessToken } });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data?.error?.message || "Не удалось получить список YouTube-каналов.");
+    for (const channel of data.items || []) channels.push({ id: channel.id, title: channel.snippet?.title || "YouTube-канал", customUrl: channel.snippet?.customUrl || "", thumbnail: channel.snippet?.thumbnails?.default?.url || "" });
+    pageToken = data.nextPageToken || "";
+  } while (pageToken && channels.length < 200);
+  return channels;
+}
 
 function sendUpdateStatus(state, message, percent) {
   const payload = { state, message, ...(percent === undefined ? {} : { percent }) };
@@ -73,6 +97,61 @@ async function youtubeApiRequest(resource, params) {
   }
   return { ok: true, data };
 }
+
+ipcMain.handle("oauth:list", async () => {
+  const accounts = await readOAuthAccounts();
+  return accounts.map(({ id, email, name, channels, connectedAt }) => ({ id, email, name, channels, connectedAt }));
+});
+ipcMain.handle("oauth:connect", async (_event, clientId) => {
+  if (typeof clientId !== "string" || !clientId.trim().endsWith(".apps.googleusercontent.com")) return { ok: false, message: "Введите OAuth Client ID типа Desktop app из Google Cloud Console." };
+  if (!safeStorage.isEncryptionAvailable()) return { ok: false, message: "Защищённое хранилище Windows недоступно; подключение отменено." };
+  const state = crypto.randomBytes(24).toString("hex");
+  const verifier = crypto.randomBytes(32).toString("base64url");
+  const challenge = crypto.createHash("sha256").update(verifier).digest("base64url");
+  return await new Promise(resolve => {
+    let finished = false;
+    const finish = result => { if (finished) return; finished = true; clearTimeout(timer); server.close(); resolve(result); };
+    const server = http.createServer(async (req, res) => {
+      const callback = new URL(req.url, "http://127.0.0.1");
+      if (callback.pathname !== "/oauth2callback") { res.writeHead(404).end(); return; }
+      if (callback.searchParams.get("state") !== state) { res.writeHead(400).end("OAuth state mismatch. You can close this window."); finish({ ok: false, message: "Проверка OAuth state не пройдена." }); return; }
+      const code = callback.searchParams.get("code");
+      if (!code) { res.writeHead(400).end("Google authorization failed. You can close this window."); finish({ ok: false, message: callback.searchParams.get("error_description") || callback.searchParams.get("error") || "Google не вернул код авторизации." }); return; }
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end("<h2>Google подключён</h2><p>Можно вернуться в Commentator.</p>");
+      try {
+        const redirectUri = "http://127.0.0.1:" + server.address().port + "/oauth2callback";
+        const tokenResponse = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ client_id: clientId.trim(), code, code_verifier: verifier, grant_type: "authorization_code", redirect_uri: redirectUri }) });
+        const token = await tokenResponse.json();
+        if (!tokenResponse.ok || !token.access_token) throw new Error(token.error_description || token.error || "Не удалось получить OAuth-токен.");
+        const profileResponse = await fetch("https://openidconnect.googleapis.com/v1/userinfo", { headers: { Authorization: "Bearer " + token.access_token } });
+        const profile = await profileResponse.json();
+        if (!profileResponse.ok || !profile.email) throw new Error("Google не вернул адрес аккаунта.");
+        const channels = await fetchYoutubeChannels(token.access_token);
+        const accounts = await readOAuthAccounts();
+        const id = profile.sub;
+        const existing = accounts.findIndex(a => a.id === id);
+        const record = { id, email: profile.email, name: profile.name || profile.email, channels, refreshToken: token.refresh_token || accounts[existing]?.refreshToken || "", connectedAt: new Date().toISOString() };
+        if (!record.refreshToken) throw new Error("Google не выдал refresh token. Удалите доступ Commentator в настройках Google-аккаунта и подключите снова.");
+        if (existing >= 0) accounts[existing] = record; else accounts.push(record);
+        await writeOAuthAccounts(accounts);
+        finish({ ok: true, account: { id, email: record.email, name: record.name, channels, connectedAt: record.connectedAt } });
+      } catch (error) { finish({ ok: false, message: error.message || "Ошибка авторизации Google." }); }
+    });
+    const timer = setTimeout(() => finish({ ok: false, message: "Время ожидания входа Google истекло." }), 180000);
+    server.on("error", error => finish({ ok: false, message: "Не удалось запустить локальный OAuth callback: " + error.message }));
+    server.listen(0, "127.0.0.1", async () => {
+      const redirectUri = "http://127.0.0.1:" + server.address().port + "/oauth2callback";
+      const auth = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+      auth.search = new URLSearchParams({ client_id: clientId.trim(), redirect_uri: redirectUri, response_type: "code", scope: "openid email https://www.googleapis.com/auth/youtube.readonly", state, code_challenge: challenge, code_challenge_method: "S256", access_type: "offline", prompt: "consent" }).toString();
+      try { await shell.openExternal(auth.toString()); } catch (error) { finish({ ok: false, message: "Не удалось открыть браузер: " + error.message }); }
+    });
+  });
+});
+ipcMain.handle("oauth:disconnect", async (_event, accountId) => {
+  const accounts = await readOAuthAccounts();
+  await writeOAuthAccounts(accounts.filter(a => a.id !== accountId));
+  return { ok: true };
+});
 
 ipcMain.handle("keys:get", async () => {
   try { const meta = JSON.parse(await fs.readFile(keyMetaPath(), "utf8")); return meta; }
