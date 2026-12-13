@@ -5,7 +5,7 @@ type Video = { id: string; url: string; title: string; added: string };
 type Account = { id: string; email: string; label: string; channels: string[] };
 type Tab = "videos" | "comments" | "accounts" | "timings" | "quota";
 type KeyInfo = { label: string; last4: string };
-declare global { interface Window { commentatorKeys?: { get: () => Promise<KeyInfo | null>; save: (label: string, key: string) => Promise<{ ok: boolean; message?: string; info?: KeyInfo }>; clear: () => Promise<{ ok: boolean; message?: string }> }; commentatorUpdater?: { check: () => Promise<{ ok: boolean; message?: string }>; onStatus: (callback: (status: { state: string; message: string; percent?: number }) => void) => () => void } } }
+declare global { interface Window { commentatorKeys?: { get: () => Promise<KeyInfo | null>; save: (label: string, key: string) => Promise<{ ok: boolean; message?: string; info?: KeyInfo }>; clear: () => Promise<{ ok: boolean; message?: string }>; validate: () => Promise<{ ok: boolean; message: string; quotaExceeded?: boolean }>; getVideo: (videoId: string) => Promise<{ ok: boolean; title?: string; message?: string; quotaExceeded?: boolean }> }; commentatorUpdater?: { check: () => Promise<{ ok: boolean; message?: string }>; onStatus: (callback: (status: { state: string; message: string; percent?: number }) => void) => () => void } } }
 const initialVideos: Video[] = [];
 const initialAccounts: Account[] = [];
 
@@ -36,6 +36,8 @@ export default function App() {
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [activeKey, setActiveKey] = useState<KeyInfo | null>(null);
   const [keyBusy, setKeyBusy] = useState(false);
+  const [keyTest, setKeyTest] = useState<{ state: "idle" | "checking" | "valid" | "error"; message: string }>({ state: "idle", message: "" });
+  const [addingVideo, setAddingVideo] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const accountFileRef = useRef<HTMLInputElement>(null);
 
@@ -60,6 +62,12 @@ export default function App() {
     if (result.ok && result.info) { setActiveKey(result.info); setApiKeyInput(""); setNotice("Активный API-ключ сохранён в защищённом хранилище Windows."); }
     else setNotice(result.message || "Не удалось сохранить API-ключ.");
   }
+  async function testApiKey() {
+    if (!activeKey || !window.commentatorKeys) return;
+    setKeyTest({ state: "checking", message: "Проверяем доступ к YouTube Data API…" });
+    const result = await window.commentatorKeys.validate();
+    setKeyTest({ state: result.ok ? "valid" : "error", message: result.message });
+  }
   async function clearApiKey() {
     if (!window.commentatorKeys) return;
     setKeyBusy(true); const result = await window.commentatorKeys.clear(); setKeyBusy(false);
@@ -71,17 +79,33 @@ export default function App() {
   const filteredVideos = useMemo(() => videos.filter(v => v.title.toLowerCase().includes(search.toLowerCase())), [videos, search]);
   const activeVideo = videos.find(v => v.id === selectedVideo);
 
-  function addVideo() {
-    if (!/^https?:\/\//i.test(url.trim())) { setNotice("Вставьте корректную ссылку, начинающуюся с https://"); return; }
+  async function addVideo() {
+    const cleanUrl = url.trim();
+    if (!/^https?:\/\//i.test(cleanUrl)) { setNotice("Вставьте корректную ссылку, начинающуюся с https://"); return; }
     if (videos.length >= 10) { setNotice("Достигнут лимит в 10 видео."); return; }
-    const item = { id: crypto.randomUUID(), url: url.trim(), title: videoTitle(url.trim()), added: new Date().toLocaleDateString("ru-RU") };
-    setVideos(old => [item, ...old]); setSelectedVideo(item.id); setUrl(""); setNotice("Видео добавлено в библиотеку.");
+    let parsed: URL;
+    try { parsed = new URL(cleanUrl); } catch { setNotice("Некорректная ссылка на видео."); return; }
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+    const videoId = host === "youtu.be" ? parsed.pathname.split("/").filter(Boolean)[0] : parsed.searchParams.get("v") || parsed.pathname.match(/\/(?:shorts|embed|live)\/([^/?]+)/)?.[1];
+    if (!["youtube.com", "m.youtube.com", "youtu.be", "youtube-nocookie.com"].includes(host) || !videoId || !/^[a-zA-Z0-9_-]{11}$/.test(videoId)) { setNotice("Не удалось распознать ID YouTube-видео в ссылке."); return; }
+    setAddingVideo(true);
+    let title = videoTitle(cleanUrl);
+    let apiNotice = "";
+    if (activeKey && window.commentatorKeys) {
+      const details = await window.commentatorKeys.getVideo(videoId);
+      if (details.ok && details.title) title = details.title;
+      else apiNotice = details.message || "Не удалось получить название через YouTube API.";
+    }
+    const item = { id: crypto.randomUUID(), url: cleanUrl, title, added: new Date().toLocaleDateString("ru-RU") };
+    setVideos(old => [item, ...old]); setSelectedVideo(item.id); setUrl(""); setAddingVideo(false);
+    setNotice(apiNotice ? "Видео добавлено. YouTube API: " + apiNotice : "Видео добавлено в библиотеку.");
   }
   function importComments(file?: File) {
     if (!file || !selectedVideo) return;
     const reader = new FileReader();
     reader.onload = () => {
-      const lines = String(reader.result || "").split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+      const lines = String(reader.result || "").split(/\r?
+/).map(x => x.trim()).filter(Boolean);
       setComments(old => ({ ...old, [selectedVideo]: lines }));
       setNotice("Загружено комментариев: " + lines.length);
     };
@@ -91,7 +115,7 @@ export default function App() {
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
-      const lines = String(reader.result || "").split(/\\r?\\n/).map(x => x.trim()).filter(Boolean);
+      const lines = String(reader.result || "").split(/\r?\n/).map(x => x.trim()).filter(Boolean);
       const parsed = lines.map(line => {
         const email = line.split("|", 1)[0].trim().toLowerCase();
         return /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email) ? email : "";
@@ -138,7 +162,7 @@ export default function App() {
         {updateState.state === "downloading" && <div className="notice update-notice"><span>{updateState.message}</span><b>{Math.round(updateState.percent || 0)}%</b><div className="update-progress"><i style={{width: `${updateState.percent || 0}%`}}/></div></div>}{updateState.state === "installing" && <div className="notice update-notice">{updateState.message}</div>}{notice && <div className="notice"><Check size={16}/>{notice}<button onClick={() => setNotice("")}>×</button></div>}
         {tab === "videos" && <>
           <section className="stats-grid"><Stat icon={<Film/>} label="Видео в проектах" value={videos.length + " / 10"} hint="Лимит библиотеки"/><Stat icon={<MessageSquareText/>} label="Подготовлено комментариев" value={String(totalComments)} hint="Во всех проектах"/><Stat icon={<Users/>} label="Профили аккаунтов" value={String(accounts.length)} hint="Google-подключения"/></section>
-          <section className="panel add-panel"><div className="panel-title"><div><h2>Добавить видео</h2><p>Вставьте ссылку на YouTube — для него будет создан отдельный профиль.</p></div><span className="soft-tag"><Link2 size={13}/> Новый проект</span></div><div className="url-row"><div className="url-input"><Film size={18}/><input value={url} onChange={e => setUrl(e.target.value)} onKeyDown={e => e.key === "Enter" && addVideo()} placeholder="https://www.youtube.com/watch?v=..."/></div><button className="primary-button" onClick={addVideo}><Plus size={16}/> Добавить видео</button></div><div className="field-note">Поддерживаются ссылки на видео YouTube. Максимум — 10 проектов.</div></section>
+          <section className="panel add-panel"><div className="panel-title"><div><h2>Добавить видео</h2><p>Вставьте ссылку на YouTube — для него будет создан отдельный профиль.</p></div><span className="soft-tag"><Link2 size={13}/> Новый проект</span></div><div className="url-row"><div className="url-input"><Film size={18}/><input value={url} onChange={e => setUrl(e.target.value)} onKeyDown={e => e.key === "Enter" && addVideo()} placeholder="https://www.youtube.com/watch?v=..."/></div><button className="primary-button" onClick={addVideo} disabled={addingVideo}><Plus size={16}/>{addingVideo ? "Получаем данные…" : "Добавить видео"}</button></div><div className="field-note">Поддерживаются ссылки на видео YouTube. Максимум — 10 проектов.</div></section>
           <div className="section-head"><div><h2>Ваши проекты</h2><p>{videos.length ? "Выберите видео, чтобы перейти к его материалам." : "Здесь появятся добавленные видео."}</p></div><div className="search-box"><Search size={16}/><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Найти проект"/></div></div>
           {filteredVideos.length ? <div className="video-grid">{filteredVideos.map(v => <article className={"video-card " + (selectedVideo === v.id ? "selected" : "")} key={v.id} onClick={() => setSelectedVideo(v.id)}><div className="video-cover"><div className="cover-icon"><Film size={25}/></div><span>YOUTUBE PROJECT</span><button className="more" onClick={e => { e.stopPropagation(); setVideos(old => old.filter(x => x.id !== v.id)); if (selectedVideo === v.id) setSelectedVideo(""); }}><Trash2 size={15}/></button></div><div className="video-info"><b>{v.title}</b><span>{v.added} <i/> {(comments[v.id] || []).length} комментариев</span><a href={v.url} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()}>Открыть видео <ArrowUpRight size={13}/></a></div></article>)}</div> : <Empty icon={<Film/>} title="Пока нет видео" text="Добавьте ссылку выше, чтобы создать первый проект."/>}
         </>}
@@ -146,12 +170,12 @@ export default function App() {
         {tab === "accounts" && <><section className="panel"><div className="panel-title"><div><h2>Подключение Google</h2><p>Добавляйте аккаунты и управляйте доступными каналами, включая Brand Accounts.</p></div><span className="soft-tag"><ShieldCheck size={13}/> OAuth</span></div><div className="oauth-note"><ShieldCheck size={19}/><div><b>Безопасное подключение</b><p>Авторизация должна проходить через официальное окно Google. Импорт принимает строки формата почта|пароль, но сохраняет только адрес почты: пароль отбрасывается и не используется.</p></div></div><div className="upload-zone" onClick={() => accountFileRef.current?.click()}><input ref={accountFileRef} type="file" accept=".txt,text/plain" hidden onChange={e => { importAccounts(e.target.files?.[0]); e.currentTarget.value = ""; }}/><div className="upload-icon"><Upload size={20}/></div><b>Импортировать аккаунты из TXT</b><span>Одна строка — один аккаунт · формат почта|пароль · пароли не сохраняются</span></div><div className="form-grid"><div><label className="field-label">Google-адрес</label><input className="text-input" value={accountName} onChange={e => setAccountName(e.target.value)} placeholder="name@gmail.com"/></div><div><label className="field-label">Название канала / профиля</label><input className="text-input" value={channelName} onChange={e => setChannelName(e.target.value)} placeholder="Мой YouTube-канал"/></div></div><button className="primary-button" onClick={addAccount}><Plus size={16}/> Добавить профиль</button><p className="field-note">Демо-режим: профиль сохраняется локально. Реальная OAuth-авторизация требует настройки Google Cloud проекта и YouTube Data API.</p></section><div className="section-head"><div><h2>Ваши профили</h2><p>Список аккаунтов и связанных каналов.</p></div></div>{accounts.length ? <div className="account-list">{accounts.map(a => <div className="account-card" key={a.id}><div className="account-avatar">{a.label.slice(0,1).toUpperCase()}</div><div className="account-details"><b>{a.label}</b><span>{a.email}</span><small>{a.channels.length} канал · локальный профиль</small></div><span className="pending-tag">Не подключён</span><button className="icon-button" onClick={() => setAccounts(old => old.filter(x => x.id !== a.id))}><Trash2 size={16}/></button></div>)}</div> : <Empty icon={<Users/>} title="Нет добавленных профилей" text="Добавьте Google-профиль, чтобы подготовить подключение канала."/>}</>}
         {tab === "quota" && <>
           <section className="panel quota-panel">
-            <div className="panel-title"><div><h2>Активный API-ключ</h2><p>Здесь можно заменить ключ вручную, когда вы решите это сделать.</p></div><span className="soft-tag"><ShieldCheck size={13}/> Защищённое хранение</span></div>
-            {activeKey ? <div className="active-key-card"><div className="key-status"><i/> АКТИВЕН</div><b>{activeKey.label}</b><span>••••••••••••{activeKey.last4}</span><small>Ключ зашифрован средствами Windows и хранится локально на этом компьютере.</small><button className="secondary-button" onClick={clearApiKey} disabled={keyBusy}><Trash2 size={15}/> Удалить ключ</button></div> : <div className="empty-key"><ShieldCheck size={22}/><b>Активный ключ ещё не добавлен</b><span>Добавьте API-ключ Google Cloud ниже.</span></div>}
+            <div className="panel-title"><div><h2>Активный API-ключ</h2><p>Ключ хранится локально; при необходимости замените его вручную.</p></div><span className="soft-tag"><ShieldCheck size={13}/> Защищённое хранение</span></div>
+            {activeKey ? <div className="active-key-card"><div className="key-status"><i/> АКТИВЕН</div><b>{activeKey.label}</b><span>••••••••••••{activeKey.last4}</span><small>Ключ зашифрован средствами Windows и хранится локально на этом компьютере.</small><button className="secondary-button" onClick={testApiKey} disabled={keyBusy || keyTest.state === "checking"}><ShieldCheck size={15}/>{keyTest.state === "checking" ? "Проверяем…" : "Проверить ключ"}</button><button className="secondary-button" onClick={clearApiKey} disabled={keyBusy}><Trash2 size={15}/> Удалить ключ</button>{keyTest.message && <div className={"key-test-message " + keyTest.state}>{keyTest.message}</div>}</div> : <div className="empty-key"><ShieldCheck size={22}/><b>Активный ключ ещё не добавлен</b><span>Добавьте API-ключ Google Cloud ниже.</span></div>}
             <div className="form-grid quota-form"><div><label className="field-label">Название проекта</label><input className="text-input" value={keyLabel} onChange={e => setKeyLabel(e.target.value)} placeholder="Например, основной проект"/></div><div><label className="field-label">API-ключ Google Cloud</label><input className="text-input" type="password" value={apiKeyInput} onChange={e => setApiKeyInput(e.target.value)} placeholder={activeKey ? "Введите новый ключ для замены" : "Вставьте API-ключ"}/></div></div>
             <button className="primary-button" onClick={saveApiKey} disabled={keyBusy || !apiKeyInput.trim()}><ShieldCheck size={16}/>{keyBusy ? "Сохраняем…" : activeKey ? "Заменить активный ключ" : "Сохранить активный ключ"}</button>
           </section>
-          <section className="panel"><div className="panel-title"><div><h2>Использование квоты</h2><p>Лимиты YouTube Data API задаются для проекта Google Cloud.</p></div><span className="soft-tag"><Gauge size={13}/> Контроль лимита</span></div><div className="quota-info"><b>Проверка квоты пока не подключена</b><p>Приложение не показывает выдуманные значения: текущий расход и остаток квоты нельзя достоверно определить только по API-ключу. Проверяйте лимиты в Google Cloud Console. Если дневной лимит исчерпан, замените ключ вручную или дождитесь сброса.</p><a href="https://console.cloud.google.com/apis/api/youtube.googleapis.com/quotas" target="_blank" rel="noreferrer">Открыть квоты YouTube Data API <ArrowUpRight size={13}/></a></div></section>
+          <section className="panel"><div className="panel-title"><div><h2>Использование квоты</h2><p>Лимиты YouTube Data API задаются для проекта Google Cloud.</p></div><span className="soft-tag"><Gauge size={13}/> Контроль лимита</span></div><div className="quota-info"><b>Точный остаток квоты не предоставляется YouTube Data API по API-ключу</b><p>Проверка ключа расходует 1 единицу квоты. Активный ключ используется и для получения названия добавляемого видео. При превышении дневного лимита приложение покажет ошибку и не переключит ключ автоматически. Фактический расход и остаток смотрите в Google Cloud Console.</p><a href="https://console.cloud.google.com/apis/api/youtube.googleapis.com/quotas" target="_blank" rel="noreferrer">Открыть квоты YouTube Data API <ArrowUpRight size={13}/></a></div></section>
         </>}
         {tab === "timings" && <><section className="panel timing-panel"><div className="panel-title"><div><h2>Интервал очереди</h2><p>Задайте временной шаг между элементами подготовленной очереди.</p></div><span className="soft-tag"><Clock3 size={13}/> Планировщик</span></div><div className="interval-display"><div><span>Интервал между действиями</span><strong>{interval} <small>мин</small></strong></div><div className="interval-control"><button onClick={() => setInterval(v => Math.max(1, v - 1))}>−</button><input type="range" min="1" max="120" value={interval} onChange={e => setInterval(Number(e.target.value))}/><button onClick={() => setInterval(v => Math.min(120, v + 1))}>+</button></div></div><div className="quick-intervals">{[5,10,15,30,60].map(n => <button className={interval === n ? "chosen" : ""} key={n} onClick={() => setInterval(n)}>{n} мин</button>)}</div><div className="queue-summary"><div><Gauge size={18}/><span>Ориентировочно за час</span><b>{Math.floor(60 / interval)} действий</b></div><div><Activity size={18}/><span>Состояние планировщика</span><b>{running ? "План настроен" : "На паузе"}</b></div></div><button className={running ? "secondary-button" : "primary-button"} onClick={() => setRunning(v => !v)}>{running ? <><Pause size={16}/> Приостановить план</> : <><Play size={16}/> Активировать план</>}</button><p className="field-note">Это настройка интервала для планирования и напоминаний. Автоматическая массовая отправка комментариев и ротация учётных записей не выполняются.</p></section><section className="panel"><div className="panel-title"><div><h2>Как работает очередь</h2><p>Порядок подготовки публикаций.</p></div></div><div className="steps"><div><span>01</span><div><b>Выберите видео и подготовьте тексты</b><p>Импортируйте комментарии и проверьте содержимое.</p></div></div><div><span>02</span><div><b>Подключите нужный канал</b><p>Используйте официальный доступ Google OAuth.</p></div></div><div><span>03</span><div><b>Проверяйте и публикуйте вручную</b><p>Перед каждой публикацией убедитесь, что текст и канал выбраны верно.</p></div></div></div></section></>}
         <footer>COMMENTATOR <span>·</span> Рабочее пространство для авторов <span className="footer-right">v1.0.1</span></footer>
