@@ -41,7 +41,7 @@ jobs:
       - name: Install dependencies
         run: npm install
       - name: Build installer
-        run: npm run app:dist -- --${{ matrix.target }}
+        run: npm run app:dist -- --${{ matrix.target }} --publish never
       - name: Upload installer files
         uses: actions/upload-artifact@v4
         with:
