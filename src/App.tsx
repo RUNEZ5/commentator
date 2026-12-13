@@ -3,9 +3,10 @@ import { Activity, ArrowDownToLine, ArrowUpRight, Check, ChevronDown, CircleHelp
 
 type Video = { id: string; url: string; title: string; added: string };
 type Account = { id: string; email: string; label: string; channels: string[] };
+type OAuthAccount = { id: string; email: string; name: string; connectedAt: string; channels: { id: string; title: string; customUrl: string; thumbnail: string }[] };
 type Tab = "videos" | "comments" | "accounts" | "timings" | "quota";
 type KeyInfo = { label: string; last4: string };
-declare global { interface Window { commentatorKeys?: { get: () => Promise<KeyInfo | null>; save: (label: string, key: string) => Promise<{ ok: boolean; message?: string; info?: KeyInfo }>; clear: () => Promise<{ ok: boolean; message?: string }>; validate: () => Promise<{ ok: boolean; message: string; quotaExceeded?: boolean }>; getVideo: (videoId: string) => Promise<{ ok: boolean; title?: string; message?: string; quotaExceeded?: boolean }> }; commentatorUpdater?: { check: () => Promise<{ ok: boolean; message?: string }>; onStatus: (callback: (status: { state: string; message: string; percent?: number }) => void) => () => void } } }
+declare global { interface Window { commentatorAccounts?: { list: () => Promise<OAuthAccount[]>; connect: (clientId: string) => Promise<{ ok: boolean; message?: string; account?: OAuthAccount }>; disconnect: (accountId: string) => Promise<{ ok: boolean }> }; commentatorKeys?: { get: () => Promise<KeyInfo | null>; save: (label: string, key: string) => Promise<{ ok: boolean; message?: string; info?: KeyInfo }>; clear: () => Promise<{ ok: boolean; message?: string }>; validate: () => Promise<{ ok: boolean; message: string; quotaExceeded?: boolean }>; getVideo: (videoId: string) => Promise<{ ok: boolean; title?: string; message?: string; quotaExceeded?: boolean }> }; commentatorUpdater?: { check: () => Promise<{ ok: boolean; message?: string }>; onStatus: (callback: (status: { state: string; message: string; percent?: number }) => void) => () => void } } }
 const initialVideos: Video[] = [];
 const initialAccounts: Account[] = [];
 
@@ -32,6 +33,9 @@ export default function App() {
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [accountName, setAccountName] = useState("");
   const [channelName, setChannelName] = useState("");
+  const [oauthClientId, setOauthClientId] = useState(() => localStorage.getItem("commentator.oauthClientId") || "");
+  const [connectedAccounts, setConnectedAccounts] = useState<OAuthAccount[]>([]);
+  const [accountConnectBusy, setAccountConnectBusy] = useState(false);
   const [keyLabel, setKeyLabel] = useState("Основной проект");
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [activeKey, setActiveKey] = useState<KeyInfo | null>(null);
@@ -45,12 +49,29 @@ export default function App() {
   useEffect(() => { localStorage.setItem("commentator.comments", JSON.stringify(comments)); }, [comments]);
   useEffect(() => { localStorage.setItem("commentator.accounts", JSON.stringify(accounts)); }, [accounts]);
   useEffect(() => { window.commentatorKeys?.get().then(info => { if (info) { setActiveKey(info); setKeyLabel(info.label); } }); }, []);
+  useEffect(() => { window.commentatorAccounts?.list().then(setConnectedAccounts).catch(() => setNotice("Не удалось загрузить сохранённые Google-подключения.")); }, []);
   useEffect(() => window.commentatorUpdater?.onStatus(status => { setUpdateState(status); setCheckingUpdate(false); if (status.state === "not-available" || status.state === "error") setNotice(status.message); }), []);
   async function checkForUpdates() {
     if (!window.commentatorUpdater) { setNotice("Проверка обновлений доступна в установленной Windows-версии приложения."); return; }
     setCheckingUpdate(true); setUpdateState({ state: "checking", message: "Проверяем наличие обновлений…" });
     const result = await window.commentatorUpdater.check();
     if (!result.ok) { setCheckingUpdate(false); setNotice(result.message || "Не удалось проверить обновления."); }
+  }
+
+  async function connectGoogle() {
+    if (!oauthClientId.trim()) { setNotice("Сначала укажите OAuth Client ID из Google Cloud Console."); return; }
+    if (!window.commentatorAccounts) { setNotice("Google OAuth доступен в установленной Windows-версии приложения."); return; }
+    localStorage.setItem("commentator.oauthClientId", oauthClientId.trim());
+    setAccountConnectBusy(true);
+    const result = await window.commentatorAccounts.connect(oauthClientId.trim());
+    setAccountConnectBusy(false);
+    if (result.ok && result.account) { setConnectedAccounts(old => [...old.filter(a => a.id !== result.account!.id), result.account!]); setNotice("Google подключён. Получено каналов: " + result.account.channels.length + "."); }
+    else setNotice(result.message || "Не удалось подключить Google.");
+  }
+  async function disconnectGoogle(accountId: string) {
+    if (!window.commentatorAccounts) return;
+    const result = await window.commentatorAccounts.disconnect(accountId);
+    if (result.ok) setConnectedAccounts(old => old.filter(a => a.id !== accountId));
   }
 
   async function saveApiKey() {
@@ -167,7 +188,22 @@ export default function App() {
           {filteredVideos.length ? <div className="video-grid">{filteredVideos.map(v => <article className={"video-card " + (selectedVideo === v.id ? "selected" : "")} key={v.id} onClick={() => setSelectedVideo(v.id)}><div className="video-cover"><div className="cover-icon"><Film size={25}/></div><span>YOUTUBE PROJECT</span><button className="more" onClick={e => { e.stopPropagation(); setVideos(old => old.filter(x => x.id !== v.id)); if (selectedVideo === v.id) setSelectedVideo(""); }}><Trash2 size={15}/></button></div><div className="video-info"><b>{v.title}</b><span>{v.added} <i/> {(comments[v.id] || []).length} комментариев</span><a href={v.url} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()}>Открыть видео <ArrowUpRight size={13}/></a></div></article>)}</div> : <Empty icon={<Film/>} title="Пока нет видео" text="Добавьте ссылку выше, чтобы создать первый проект."/>}
         </>}
         {tab === "comments" && <><section className="panel"><div className="panel-title"><div><h2>Библиотека комментариев</h2><p>Каждая непустая строка текстового файла станет отдельным комментарием.</p></div><span className="soft-tag"><FileText size={13}/> TXT импорт</span></div><label className="field-label">Выберите видео</label><select className="select" value={selectedVideo} onChange={e => setSelectedVideo(e.target.value)}><option value="">Выберите проект…</option>{videos.map(v => <option key={v.id} value={v.id}>{v.title}</option>)}</select><div className="upload-zone" onClick={() => selectedVideo && fileRef.current?.click()}><input ref={fileRef} type="file" accept=".txt,text/plain" hidden onChange={e => importComments(e.target.files?.[0])}/><div className="upload-icon"><Upload size={20}/></div><b>Нажмите, чтобы загрузить TXT-файл</b><span>UTF-8 · один комментарий на строку</span></div></section>{activeVideo && <section className="panel list-panel"><div className="panel-title"><div><h2>{activeVideo.title}</h2><p>Загруженные строки комментариев</p></div><span className="count-pill">{(comments[selectedVideo] || []).length} шт.</span></div>{(comments[selectedVideo] || []).length ? <div className="comment-list">{(comments[selectedVideo] || []).map((c, i) => <div className="comment-row" key={i}><span>{String(i + 1).padStart(2, "0")}</span><p>{c}</p></div>)}</div> : <Empty icon={<MessageSquareText/>} title="Комментариев пока нет" text="Загрузите текстовый файл, чтобы наполнить проект."/>}</section>}</>}
-        {tab === "accounts" && <><section className="panel"><div className="panel-title"><div><h2>Подключение Google</h2><p>Добавляйте аккаунты и управляйте доступными каналами, включая Brand Accounts.</p></div><span className="soft-tag"><ShieldCheck size={13}/> OAuth</span></div><div className="oauth-note"><ShieldCheck size={19}/><div><b>Безопасное подключение</b><p>Авторизация должна проходить через официальное окно Google. Импорт принимает строки формата почта|пароль, но сохраняет только адрес почты: пароль отбрасывается и не используется.</p></div></div><div className="upload-zone" onClick={() => accountFileRef.current?.click()}><input ref={accountFileRef} type="file" accept=".txt,text/plain" hidden onChange={e => { importAccounts(e.target.files?.[0]); e.currentTarget.value = ""; }}/><div className="upload-icon"><Upload size={20}/></div><b>Импортировать аккаунты из TXT</b><span>Одна строка — один аккаунт · формат почта|пароль · пароли не сохраняются</span></div><div className="form-grid"><div><label className="field-label">Google-адрес</label><input className="text-input" value={accountName} onChange={e => setAccountName(e.target.value)} placeholder="name@gmail.com"/></div><div><label className="field-label">Название канала / профиля</label><input className="text-input" value={channelName} onChange={e => setChannelName(e.target.value)} placeholder="Мой YouTube-канал"/></div></div><button className="primary-button" onClick={addAccount}><Plus size={16}/> Добавить профиль</button><p className="field-note">Демо-режим: профиль сохраняется локально. Реальная OAuth-авторизация требует настройки Google Cloud проекта и YouTube Data API.</p></section><div className="section-head"><div><h2>Ваши профили</h2><p>Список аккаунтов и связанных каналов.</p></div></div>{accounts.length ? <div className="account-list">{accounts.map(a => <div className="account-card" key={a.id}><div className="account-avatar">{a.label.slice(0,1).toUpperCase()}</div><div className="account-details"><b>{a.label}</b><span>{a.email}</span><small>{a.channels.length} канал · локальный профиль</small></div><span className="pending-tag">Не подключён</span><button className="icon-button" onClick={() => setAccounts(old => old.filter(x => x.id !== a.id))}><Trash2 size={16}/></button></div>)}</div> : <Empty icon={<Users/>} title="Нет добавленных профилей" text="Добавьте Google-профиль, чтобы подготовить подключение канала."/>}</>}
+        {tab === "accounts" && <>
+          <section className="panel">
+            <div className="panel-title"><div><h2>Подключение Google</h2><p>Войдите в Google через системный браузер. Пароль приложение не получает и не хранит.</p></div><span className="soft-tag"><ShieldCheck size={13}/> OAuth 2.0</span></div>
+            <div className="oauth-note"><ShieldCheck size={19}/><div><b>Официальная авторизация Google</b><p>Нужен OAuth Client ID типа Desktop app из вашего проекта Google Cloud. Приложение запросит только профиль email и read-only доступ к YouTube-каналам. Публикация комментариев этим разрешением не выполняется.</p></div></div>
+            <label className="field-label">Google OAuth Client ID</label>
+            <input className="text-input" value={oauthClientId} onChange={e => setOauthClientId(e.target.value)} placeholder="123456789-....apps.googleusercontent.com"/>
+            <button className="primary-button" style={{marginTop:14}} onClick={connectGoogle} disabled={accountConnectBusy}><ShieldCheck size={16}/>{accountConnectBusy ? "Ожидаем вход в Google…" : "Войти через Google"}</button>
+            <p className="field-note">В Google Cloud Console включите YouTube Data API v3, настройте OAuth consent screen и создайте OAuth Client ID типа Desktop app. Вход откроется в системном браузере.</p>
+          </section>
+          <div className="section-head"><div><h2>Подключённые Google-аккаунты</h2><p>Каналы, которые Google API вернул для авторизованного пользователя.</p></div></div>
+          {connectedAccounts.length ? connectedAccounts.map(account => <section className="panel" key={account.id}>
+            <div className="panel-title"><div><h2>{account.name}</h2><p>{account.email}</p></div><button className="secondary-button" onClick={() => disconnectGoogle(account.id)}><Trash2 size={14}/> Отключить</button></div>
+            {account.channels.length ? <div className="account-list">{account.channels.map(channel => <div className="account-card" key={channel.id}>{channel.thumbnail ? <img src={channel.thumbnail} alt="" style={{width:36,height:36,borderRadius:10,objectFit:"cover"}}/> : <div className="account-avatar">{channel.title.slice(0,1).toUpperCase()}</div>}<div className="account-details"><b>{channel.title}</b><span>{channel.customUrl || channel.id}</span><small>ID канала: {channel.id}</small></div><span className="pending-tag">Доступен</span></div>)}</div> : <Empty icon={<Users/>} title="Каналы не найдены" text="Google не вернул YouTube-каналы для этого аккаунта."/>}
+          </section>) : <Empty icon={<Users/>} title="Нет подключённых аккаунтов" text="Нажмите «Войти через Google», чтобы получить доступные каналы."/>}
+          <section className="panel"><b style={{fontSize:12}}>Важно о брендовых каналах</b><p className="field-note">Приложение показывает каналы, которые возвращает YouTube Data API для текущего OAuth-пользователя. API не предоставляет универсального списка всех Brand Accounts и их владельцев; если брендовый канал не вернулся в channels.list(mine=true), приложение не будет придумывать его или считать отдельным аккаунтом.</p></section>
+        </>}
         {tab === "quota" && <>
           <section className="panel quota-panel">
             <div className="panel-title"><div><h2>Активный API-ключ</h2><p>Ключ хранится локально; при необходимости замените его вручную.</p></div><span className="soft-tag"><ShieldCheck size={13}/> Защищённое хранение</span></div>
