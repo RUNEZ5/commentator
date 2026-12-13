@@ -136,7 +136,7 @@ export default function App() {
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
-      const lines = String(reader.result || "").split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+      const lines = String(reader.result || "").split(/\\r?\\n/).map(x => x.trim()).filter(Boolean);
       const parsed = lines.map(line => {
         const email = line.split("|", 1)[0].trim().toLowerCase();
         return /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email) ? email : "";
