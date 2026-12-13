@@ -18,7 +18,7 @@ jobs:
       - name: Check Electron preload
         run: node --check electron/preload.cjs
       - name: Build Windows installer
-        run: npm run app:dist
+        run: npm run app:dist -- --publish never
       - name: Upload Windows installer
         uses: actions/upload-artifact@v4
         with:
