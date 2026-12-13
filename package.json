@@ -72,7 +72,7 @@
       "category": "Office",
       "artifactName": "Commentator-${version}.${ext}",
       "desktopName": "commentator",
-      "synDesktopName": true
+      "syncDesktopName": true
     }
   },
   "description": "Desktop workspace for organizing YouTube video comment drafts and publishing schedules.",
