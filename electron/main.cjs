@@ -130,7 +130,7 @@ ipcMain.handle("oauth:connect", async (_event, clientId) => {
         const accounts = await readOAuthAccounts();
         const id = profile.sub;
         const existing = accounts.findIndex(a => a.id === id);
-        const record = { id, email: profile.email, name: profile.name || profile.email, channels, refreshToken: token.refresh_token || accounts[existing]?.refreshToken || "", connectedAt: new Date().toISOString() };
+        const record = { id, email: profile.email, name: profile.name || profile.email, channels, clientId: clientId.trim(), refreshToken: token.refresh_token || accounts[existing]?.refreshToken || "", connectedAt: new Date().toISOString() };
         if (!record.refreshToken) throw new Error("Google не выдал refresh token. Удалите доступ Commentator в настройках Google-аккаунта и подключите снова.");
         if (existing >= 0) accounts[existing] = record; else accounts.push(record);
         await writeOAuthAccounts(accounts);
@@ -142,11 +142,54 @@ ipcMain.handle("oauth:connect", async (_event, clientId) => {
     server.listen(0, "127.0.0.1", async () => {
       const redirectUri = "http://127.0.0.1:" + server.address().port + "/oauth2callback";
       const auth = new URL("https://accounts.google.com/o/oauth2/v2/auth");
-      auth.search = new URLSearchParams({ client_id: clientId.trim(), redirect_uri: redirectUri, response_type: "code", scope: "openid email https://www.googleapis.com/auth/youtube.readonly", state, code_challenge: challenge, code_challenge_method: "S256", access_type: "offline", prompt: "consent" }).toString();
+      auth.search = new URLSearchParams({ client_id: clientId.trim(), redirect_uri: redirectUri, response_type: "code", scope: "openid email https://www.googleapis.com/auth/youtube.force-ssl", state, code_challenge: challenge, code_challenge_method: "S256", access_type: "offline", prompt: "consent" }).toString();
       try { await shell.openExternal(auth.toString()); } catch (error) { finish({ ok: false, message: "Не удалось открыть браузер: " + error.message }); }
     });
   });
 });
+
+ipcMain.handle("youtube:publish-comment", async (_event, accountId, channelId, videoId, commentText) => {
+  try {
+    if (typeof accountId !== "string" || typeof channelId !== "string" || !/^[a-zA-Z0-9_-]{11}$/.test(videoId || "") || typeof commentText !== "string" || !commentText.trim()) {
+      return { ok: false, message: "Выберите канал и видео и укажите непустой текст комментария." };
+    }
+    const accounts = await readOAuthAccounts();
+    const account = accounts.find(item => item.id === accountId);
+    if (!account || !account.refreshToken || !account.clientId) return { ok: false, message: "Google-аккаунт не найден или требует повторного подключения." };
+    const tokenResponse = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ client_id: account.clientId, refresh_token: account.refreshToken, grant_type: "refresh_token" })
+    });
+    const token = await tokenResponse.json().catch(() => ({}));
+    if (!tokenResponse.ok || !token.access_token) return { ok: false, message: token.error_description || "Не удалось обновить Google OAuth-токен. Переподключите аккаунт." };
+    const currentChannels = await fetchYoutubeChannels(token.access_token);
+    if (!currentChannels.some(channel => channel.id === channelId)) {
+      return { ok: false, message: "Выбранный канал не подтверждён текущей OAuth-сессией. Переподключите Google и выберите доступный канал." };
+    }
+    const response = await fetch("https://youtube.googleapis.com/youtube/v3/commentThreads?part=snippet", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + token.access_token, "Content-Type": "application/json" },
+      body: JSON.stringify({ snippet: { videoId, topLevelComment: { snippet: { textOriginal: commentText.trim() } } } })
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const error = data?.error;
+      const reason = error?.errors?.[0]?.reason || "";
+      const messages = {
+        commentsDisabled: "На этом видео комментарии отключены.",
+        forbidden: "YouTube запретил публикацию: проверьте права выбранного канала и доступ OAuth.",
+        quotaExceeded: "Квота YouTube Data API исчерпана. Повторите после её сброса.",
+        processingFailure: "YouTube не смог обработать комментарий. Проверьте текст и повторите вручную."
+      };
+      return { ok: false, message: messages[reason] || error?.message || "YouTube не принял комментарий (HTTP " + response.status + ")." };
+    }
+    return { ok: true, commentId: data?.snippet?.topLevelComment?.id || data?.id || "", message: "Комментарий отправлен в YouTube." };
+  } catch (error) {
+    return { ok: false, message: error.message || "Не удалось опубликовать комментарий." };
+  }
+});
+
 ipcMain.handle("oauth:disconnect", async (_event, accountId) => {
   const accounts = await readOAuthAccounts();
   await writeOAuthAccounts(accounts.filter(a => a.id !== accountId));
