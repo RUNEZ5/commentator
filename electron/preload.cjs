@@ -1,4 +1,9 @@
 const { contextBridge, ipcRenderer } = require("electron");
+contextBridge.exposeInMainWorld("commentatorKeys", {
+  get: () => ipcRenderer.invoke("keys:get"),
+  save: (label, key) => ipcRenderer.invoke("keys:save", label, key),
+  clear: () => ipcRenderer.invoke("keys:clear")
+});
 contextBridge.exposeInMainWorld("commentatorUpdater", {
   check: () => ipcRenderer.invoke("updater:check"),
   onStatus: callback => {
