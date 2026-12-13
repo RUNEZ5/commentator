@@ -73,7 +73,8 @@ async function youtubeApiRequest(resource, params) {
   }
   return { ok: true, data };
 }
-\nipcMain.handle("keys:get", async () => {
+
+ipcMain.handle("keys:get", async () => {
   try { const meta = JSON.parse(await fs.readFile(keyMetaPath(), "utf8")); return meta; }
   catch { return null; }
 });
@@ -87,7 +88,23 @@ ipcMain.handle("keys:save", async (_event, label, key) => {
     return { ok: true, info };
   } catch { return { ok: false, message: "Не удалось записать ключ в защищённое хранилище." }; }
 });
-ipcMain.handle("keys:validate", async () => {\n  try {\n    const result = await youtubeApiRequest("videos", { part: "id", id: "dQw4w9WgXcQ" });\n    return result.ok ? { ok: true, message: "Ключ работает: YouTube Data API v3 доступен." } : { ok: false, message: result.message, quotaExceeded: result.quotaExceeded };\n  } catch { return { ok: false, message: "Не удалось проверить ключ. Проверьте подключение к интернету и наличие сохранённого ключа." }; }\n});\nipcMain.handle("youtube:get-video", async (_event, videoId) => {\n  if (typeof videoId !== "string" || !/^[a-zA-Z0-9_-]{11}$/.test(videoId)) return { ok: false, message: "Некорректный ID видео." };\n  try {\n    const result = await youtubeApiRequest("videos", { part: "snippet", id: videoId });\n    if (!result.ok) return result;\n    const video = result.data.items && result.data.items[0];\n    if (!video) return { ok: false, message: "Видео не найдено или недоступно для просмотра." };\n    return { ok: true, title: video.snippet.title };\n  } catch { return { ok: false, message: "Не удалось связаться с YouTube API. Проверьте интернет-соединение." }; }\n});\nipcMain.handle("keys:clear", async () => {
+ipcMain.handle("keys:validate", async () => {
+  try {
+    const result = await youtubeApiRequest("videos", { part: "id", id: "dQw4w9WgXcQ" });
+    return result.ok ? { ok: true, message: "Ключ работает: YouTube Data API v3 доступен." } : { ok: false, message: result.message, quotaExceeded: result.quotaExceeded };
+  } catch { return { ok: false, message: "Не удалось проверить ключ. Проверьте подключение к интернету и наличие сохранённого ключа." }; }
+});
+ipcMain.handle("youtube:get-video", async (_event, videoId) => {
+  if (typeof videoId !== "string" || !/^[a-zA-Z0-9_-]{11}$/.test(videoId)) return { ok: false, message: "Некорректный ID видео." };
+  try {
+    const result = await youtubeApiRequest("videos", { part: "snippet", id: videoId });
+    if (!result.ok) return result;
+    const video = result.data.items && result.data.items[0];
+    if (!video) return { ok: false, message: "Видео не найдено или недоступно для просмотра." };
+    return { ok: true, title: video.snippet.title };
+  } catch { return { ok: false, message: "Не удалось связаться с YouTube API. Проверьте интернет-соединение." }; }
+});
+ipcMain.handle("keys:clear", async () => {
   try { await fs.rm(keyStorePath(), { force: true }); await fs.rm(keyMetaPath(), { force: true }); return { ok: true }; }
   catch { return { ok: false, message: "Не удалось удалить ключ." }; }
 });
