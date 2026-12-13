@@ -9,10 +9,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "app:dev": "concurrently -k \"vite --host 127.0.0.1\" \"wait-on http://127.0.0.1:5173 && electron .\"",
-    "app:dist": "npm run build && electron-builder",
-    "app:win": "npm run build && electron-builder --win nsis",
-    "app:mac": "npm run build && electron-builder --mac dmg",
-    "app:linux": "npm run build && electron-builder --linux AppImage"
+    "app:dist": "npm run build && electron-builder --win nsis",
+    "app:win": "npm run build && electron-builder --win nsis"
   },
   "dependencies": {
     "@vitejs/plugin-react": "latest",
@@ -33,24 +31,11 @@
   "build": {
     "appId": "com.runez5.commentator",
     "productName": "Commentator",
-    "directories": {
-      "output": "release"
-    },
-    "files": [
-      "dist/**/*",
-      "electron/**/*",
-      "package.json"
-    ],
+    "directories": {"output": "release"},
+    "files": ["dist/**/*", "electron/**/*", "package.json"],
     "asar": true,
     "win": {
-      "target": [
-        {
-          "target": "nsis",
-          "arch": [
-            "x64"
-          ]
-        }
-      ]
+      "target": [{"target": "nsis", "arch": ["x64"]}]
     },
     "nsis": {
       "oneClick": false,
@@ -58,21 +43,6 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "Commentator"
-    },
-    "mac": {
-      "target": [
-        "dmg"
-      ],
-      "category": "public.app-category.productivity"
-    },
-    "linux": {
-      "target": [
-        "AppImage"
-      ],
-      "category": "Office",
-      "artifactName": "Commentator-${version}.${ext}",
-      "desktopName": "commentator",
-      "syncDesktopName": true
     }
   },
   "description": "Desktop workspace for organizing YouTube video comment drafts and publishing schedules.",
