@@ -1,10 +1,13 @@
-const { app, BrowserWindow, shell, ipcMain } = require("electron");
+const { app, BrowserWindow, shell, ipcMain, safeStorage } = require("electron");
+const fs = require("node:fs/promises");
 const path = require("node:path");
 const { autoUpdater } = require("electron-updater");
 
 let mainWindow;
 let updateWindow;
 let updateInProgress = false;
+const keyStorePath = () => path.join(app.getPath("userData"), "active-api-key.enc");
+const keyMetaPath = () => path.join(app.getPath("userData"), "active-api-key-meta.json");
 
 function sendUpdateStatus(state, message, percent) {
   const payload = { state, message, ...(percent === undefined ? {} : { percent }) };
@@ -41,6 +44,26 @@ function createWindow() {
   else mainWindow.loadURL("http://127.0.0.1:5173");
   mainWindow.on("closed", () => { mainWindow = null; });
 }
+
+
+ipcMain.handle("keys:get", async () => {
+  try { const meta = JSON.parse(await fs.readFile(keyMetaPath(), "utf8")); return meta; }
+  catch { return null; }
+});
+ipcMain.handle("keys:save", async (_event, label, key) => {
+  if (!safeStorage.isEncryptionAvailable()) return { ok: false, message: "Шифрование Windows недоступно. Ключ не сохранён." };
+  if (typeof key !== "string" || key.trim().length < 10) return { ok: false, message: "Проверьте API-ключ." };
+  try {
+    const info = { label: String(label || "Основной проект").slice(0, 80), last4: key.slice(-4) };
+    await fs.writeFile(keyStorePath(), safeStorage.encryptString(key.trim()));
+    await fs.writeFile(keyMetaPath(), JSON.stringify(info), { mode: 0o600 });
+    return { ok: true, info };
+  } catch { return { ok: false, message: "Не удалось записать ключ в защищённое хранилище." }; }
+});
+ipcMain.handle("keys:clear", async () => {
+  try { await fs.rm(keyStorePath(), { force: true }); await fs.rm(keyMetaPath(), { force: true }); return { ok: true }; }
+  catch { return { ok: false, message: "Не удалось удалить ключ." }; }
+});
 
 ipcMain.handle("updater:check", async () => {
   if (!app.isPackaged) return { ok: false, message: "Обновления доступны только в установленной версии приложения." };
