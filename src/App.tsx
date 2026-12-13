@@ -71,11 +71,26 @@ export default function App() {
   const filteredVideos = useMemo(() => videos.filter(v => v.title.toLowerCase().includes(search.toLowerCase())), [videos, search]);
   const activeVideo = videos.find(v => v.id === selectedVideo);
 
-  function addVideo() {
-    if (!/^https?:\/\//i.test(url.trim())) { setNotice("Вставьте корректную ссылку, начинающуюся с https://"); return; }
+  async function addVideo() {
+    const cleanUrl = url.trim();
+    if (!/^https?:\/\//i.test(cleanUrl)) { setNotice("Вставьте корректную ссылку, начинающуюся с https://"); return; }
     if (videos.length >= 10) { setNotice("Достигнут лимит в 10 видео."); return; }
-    const item = { id: crypto.randomUUID(), url: url.trim(), title: videoTitle(url.trim()), added: new Date().toLocaleDateString("ru-RU") };
-    setVideos(old => [item, ...old]); setSelectedVideo(item.id); setUrl(""); setNotice("Видео добавлено в библиотеку.");
+    let parsed: URL;
+    try { parsed = new URL(cleanUrl); } catch { setNotice("Некорректная ссылка на видео."); return; }
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+    const videoId = host === "youtu.be" ? parsed.pathname.split("/").filter(Boolean)[0] : parsed.searchParams.get("v") || parsed.pathname.match(/\/(?:shorts|embed|live)\/([^/?]+)/)?.[1];
+    if (!["youtube.com", "m.youtube.com", "youtu.be", "youtube-nocookie.com"].includes(host) || !videoId || !/^[a-zA-Z0-9_-]{11}$/.test(videoId)) { setNotice("Не удалось распознать ID YouTube-видео в ссылке."); return; }
+    setAddingVideo(true);
+    let title = videoTitle(cleanUrl);
+    let apiNotice = "";
+    if (activeKey && window.commentatorKeys) {
+      const details = await window.commentatorKeys.getVideo(videoId);
+      if (details.ok && details.title) title = details.title;
+      else apiNotice = details.message || "Не удалось получить название через YouTube API.";
+    }
+    const item = { id: crypto.randomUUID(), url: cleanUrl, title, added: new Date().toLocaleDateString("ru-RU") };
+    setVideos(old => [item, ...old]); setSelectedVideo(item.id); setUrl(""); setAddingVideo(false);
+    setNotice(apiNotice ? "Видео добавлено. YouTube API: " + apiNotice : "Видео добавлено в библиотеку.");
   }
   function importComments(file?: File) {
     if (!file || !selectedVideo) return;
