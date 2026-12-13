@@ -70,7 +70,11 @@
         "AppImage"
       ],
       "category": "Office",
-      "artifactName": "Commentator-${version}.${ext}"
+      "artifactName": "Commentator-${version}.${ext}",
+      "desktopName": "commentator",
+      "synDesktopName": true
     }
-  }
+  },
+  "description": "Desktop workspace for organizing YouTube video comment drafts and publishing schedules.",
+  "author": "RUNEZ5"
 }
