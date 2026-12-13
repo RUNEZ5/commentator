@@ -1,5 +1,10 @@
 const { contextBridge, ipcRenderer } = require("electron");
-contextBridge.exposeInMainWorld("commentatorAccounts", {\n  list: () => ipcRenderer.invoke("oauth:list"),\n  connect: clientId => ipcRenderer.invoke("oauth:connect", clientId),\n  disconnect: accountId => ipcRenderer.invoke("oauth:disconnect", accountId)\n});\ncontextBridge.exposeInMainWorld("commentatorKeys", {
+contextBridge.exposeInMainWorld("commentatorAccounts", {
+  list: () => ipcRenderer.invoke("oauth:list"),
+  connect: clientId => ipcRenderer.invoke("oauth:connect", clientId),
+  disconnect: accountId => ipcRenderer.invoke("oauth:disconnect", accountId)
+});
+contextBridge.exposeInMainWorld("commentatorKeys", {
   get: () => ipcRenderer.invoke("keys:get"),
   save: (label, key) => ipcRenderer.invoke("keys:save", label, key),
   clear: () => ipcRenderer.invoke("keys:clear"),
