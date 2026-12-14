@@ -53,5 +53,8 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Failed to remove existing release $releaseId." }
           }
           $installer = "release/Commentator Setup $version.exe"
-          gh release create $tag $installer "$installer.blockmap" "release/latest.yml" --title $version --verify-tag --latest
+          $publishedInstaller = "release/Commentator-Setup-$version.exe"
+          Move-Item $installer $publishedInstaller -Force
+          Move-Item "$installer.blockmap" "$publishedInstaller.blockmap" -Force
+          gh release create $tag $publishedInstaller "$publishedInstaller.blockmap" "release/latest.yml" --title $version --verify-tag --latest
           if ($LASTEXITCODE -ne 0) { throw "Failed to publish release $tag." }
