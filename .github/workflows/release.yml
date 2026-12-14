@@ -37,7 +37,21 @@ jobs:
           } else {
             Write-Host "Tag $tag already exists."
           }
-      - name: Build and publish Windows updater release
+      - name: Build Windows installer
+        run: npm run app:dist -- --publish never
+      - name: Publish one Windows updater release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: npm run app:dist -- --publish always
+        shell: pwsh
+        run: |
+          $version = node -p "require('./package.json').version"
+          $tag = "v$version"
+          $releases = gh api "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" | ConvertFrom-Json
+          $releaseIds = @($releases | Where-Object { $_.tag_name -eq $tag } | ForEach-Object { $_.id })
+          foreach ($releaseId in $releaseIds) {
+            gh api --method DELETE "repos/$env:GITHUB_REPOSITORY/releases/$releaseId"
+            if ($LASTEXITCODE -ne 0) { throw "Failed to remove existing release $releaseId." }
+          }
+          $installer = "release/Commentator Setup $version.exe"
+          gh release create $tag $installer "$installer.blockmap" "release/latest.yml" --title $version --verify-tag --latest
+          if ($LASTEXITCODE -ne 0) { throw "Failed to publish release $tag." }
