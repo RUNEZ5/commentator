@@ -1,4 +1,9 @@
 const { contextBridge, ipcRenderer } = require("electron");
+contextBridge.exposeInMainWorld("api", {
+  publishComment: (videoUrl, comment, account, channelIndex) => ipcRenderer.invoke("publish-comment", videoUrl, comment, account, channelIndex),
+  loadAccountSets: () => ipcRenderer.invoke("account-sets:load"),
+  saveAccountSets: accountSets => ipcRenderer.invoke("account-sets:save", accountSets)
+});
 contextBridge.exposeInMainWorld("commentatorAccounts", {
   list: () => ipcRenderer.invoke("oauth:list"),
   connect: clientId => ipcRenderer.invoke("oauth:connect", clientId),

@@ -3,10 +3,12 @@ import { Activity, ArrowDownToLine, ArrowUpRight, Check, ChevronDown, CircleHelp
 
 type Video = { id: string; url: string; title: string; added: string };
 type Account = { id: string; email: string; label: string; channels: string[] };
+type ParsedAccount = { email: string; password: string };
+type AccountSet = { name: string; accounts: ParsedAccount[] };
 type OAuthAccount = { id: string; email: string; name: string; connectedAt: string; channels: { id: string; title: string; customUrl: string; thumbnail: string }[] };
 type Tab = "videos" | "comments" | "accounts" | "timings" | "quota";
 type KeyInfo = { label: string; last4: string };
-declare global { interface Window { commentatorAccounts?: { list: () => Promise<OAuthAccount[]>; connect: (clientId: string) => Promise<{ ok: boolean; message?: string; account?: OAuthAccount }>; disconnect: (accountId: string) => Promise<{ ok: boolean }>; publishComment: (accountId: string, channelId: string, videoId: string, commentText: string) => Promise<{ ok: boolean; message: string; commentId?: string }> }; commentatorKeys?: { get: () => Promise<KeyInfo | null>; save: (label: string, key: string) => Promise<{ ok: boolean; message?: string; info?: KeyInfo }>; clear: () => Promise<{ ok: boolean; message?: string }>; validate: () => Promise<{ ok: boolean; message: string; quotaExceeded?: boolean }>; getVideo: (videoId: string) => Promise<{ ok: boolean; title?: string; message?: string; quotaExceeded?: boolean }> }; commentatorUpdater?: { check: () => Promise<{ ok: boolean; message?: string }>; onStatus: (callback: (status: { state: string; message: string; percent?: number }) => void) => () => void } } }
+declare global { interface Window { api?: { publishComment: (videoUrl: string, comment: string, account: ParsedAccount, channelIndex: number) => Promise<{ success: boolean; error?: string; channelName?: string }>; loadAccountSets: () => Promise<{ success: boolean; accountSets: AccountSet[]; error?: string }>; saveAccountSets: (accountSets: AccountSet[]) => Promise<{ success: boolean; error?: string }> }; commentatorAccounts?: { list: () => Promise<OAuthAccount[]>; connect: (clientId: string) => Promise<{ ok: boolean; message?: string; account?: OAuthAccount }>; disconnect: (accountId: string) => Promise<{ ok: boolean }>; publishComment: (accountId: string, channelId: string, videoId: string, commentText: string) => Promise<{ ok: boolean; message: string; commentId?: string }> }; commentatorKeys?: { get: () => Promise<KeyInfo | null>; save: (label: string, key: string) => Promise<{ ok: boolean; message?: string; info?: KeyInfo }>; clear: () => Promise<{ ok: boolean; message?: string }>; validate: () => Promise<{ ok: boolean; message: string; quotaExceeded?: boolean }>; getVideo: (videoId: string) => Promise<{ ok: boolean; title?: string; message?: string; quotaExceeded?: boolean }> }; commentatorUpdater?: { check: () => Promise<{ ok: boolean; message?: string }>; onStatus: (callback: (status: { state: string; message: string; percent?: number }) => void) => () => void } } }
 const initialVideos: Video[] = [];
 const initialAccounts: Account[] = [];
 
@@ -23,11 +25,16 @@ export default function App() {
   const [videos, setVideos] = useState<Video[]>(() => read("commentator.videos", initialVideos));
   const [comments, setComments] = useState<Record<string, string[]>>(() => read("commentator.comments", {}));
   const [accounts, setAccounts] = useState<Account[]>(() => read("commentator.accounts", initialAccounts));
+  const [accountSets, setAccountSets] = useState<AccountSet[]>(() => read("commentator.accountSets", []));
   const [selectedVideo, setSelectedVideo] = useState("");
   const [url, setUrl] = useState("");
   const [search, setSearch] = useState("");
   const [interval, setInterval] = useState(10);
   const [running, setRunning] = useState(false);
+  const [accountSetName, setAccountSetName] = useState("");
+  const [accountText, setAccountText] = useState("");
+  const [selectedAccountSetIndex, setSelectedAccountSetIndex] = useState(0);
+  const [accountSetsStorageReady, setAccountSetsStorageReady] = useState(false);
   const [notice, setNotice] = useState("");
   const [updateState, setUpdateState] = useState<{state: string; message: string; percent?: number}>({ state: "idle", message: "" });
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -48,10 +55,41 @@ export default function App() {
   const [addingVideo, setAddingVideo] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const accountFileRef = useRef<HTMLInputElement>(null);
+  const timingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const timingRunIdRef = useRef(0);
 
   useEffect(() => { localStorage.setItem("commentator.videos", JSON.stringify(videos)); }, [videos]);
   useEffect(() => { localStorage.setItem("commentator.comments", JSON.stringify(comments)); }, [comments]);
   useEffect(() => { localStorage.setItem("commentator.accounts", JSON.stringify(accounts)); }, [accounts]);
+  useEffect(() => {
+    if (!window.api) {
+      localStorage.removeItem("commentator.accountSets");
+      return;
+    }
+    window.api.loadAccountSets().then(result => {
+      if (!result.success) {
+        setNotice(result.error || "Не удалось загрузить защищённые наборы аккаунтов.");
+        localStorage.removeItem("commentator.accountSets");
+        return;
+      }
+      if (result.accountSets.length) setAccountSets(result.accountSets);
+      localStorage.removeItem("commentator.accountSets");
+      setAccountSetsStorageReady(true);
+    }).catch(error => {
+      setNotice(error instanceof Error ? error.message : "Не удалось загрузить защищённые наборы аккаунтов.");
+      localStorage.removeItem("commentator.accountSets");
+    });
+  }, []);
+  useEffect(() => {
+    if (!accountSetsStorageReady || !window.api) return;
+    window.api.saveAccountSets(accountSets).then(result => {
+      if (!result.success) setNotice(result.error || "Не удалось сохранить защищённые наборы аккаунтов.");
+    }).catch(error => setNotice(error instanceof Error ? error.message : "Не удалось сохранить защищённые наборы аккаунтов."));
+  }, [accountSets, accountSetsStorageReady]);
+  useEffect(() => () => {
+    timingRunIdRef.current += 1;
+    if (timingTimeoutRef.current) clearTimeout(timingTimeoutRef.current);
+  }, []);
   useEffect(() => { window.commentatorKeys?.get().then(info => { if (info) { setActiveKey(info); setKeyLabel(info.label); } }); }, []);
   useEffect(() => { window.commentatorAccounts?.list().then(setConnectedAccounts).catch(() => setNotice("Не удалось загрузить сохранённые Google-подключения.")); }, []);
   useEffect(() => window.commentatorUpdater?.onStatus(status => { setUpdateState(status); setCheckingUpdate(false); if (status.state === "not-available" || status.state === "error") setNotice(status.message); }), []);
@@ -147,26 +185,80 @@ export default function App() {
     };
     reader.readAsText(file, "UTF-8");
   }
+  function saveAccountSet(text: string) {
+    const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    const parsed: ParsedAccount[] = [];
+    for (const line of lines) {
+      const separatorIndex = line.indexOf("|");
+      if (separatorIndex < 0) continue;
+      const email = line.slice(0, separatorIndex).trim().toLowerCase();
+      const password = line.slice(separatorIndex + 1).trim();
+      if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && password) parsed.push({ email, password });
+    }
+    if (!parsed.length) { setNotice("Не найдено строк в формате email|password."); return; }
+    const setName = accountSetName.trim() || "Импортированный набор";
+    setAccountSets(old => [...old, { name: setName, accounts: parsed }]);
+    setSelectedAccountSetIndex(accountSets.length);
+    setAccountText("");
+    setAccountSetName("");
+    setNotice(`Сохранено аккаунтов: ${parsed.length}.`);
+  }
   function importAccounts(file?: File) {
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = () => {
-      const lines = String(reader.result || "").split(/\r?\n/).map(x => x.trim()).filter(Boolean);
-      const parsed = lines.map(line => {
-        const email = line.split("|", 1)[0].trim().toLowerCase();
-        return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : "";
-      }).filter(Boolean);
-      const unique = [...new Set(parsed)];
-      setAccounts(old => {
-        const existing = new Set(old.map(a => a.email.toLowerCase()));
-        const additions = unique.filter(email => !existing.has(email)).map(email => ({
-          id: crypto.randomUUID(), email, label: email.split("@")[0], channels: []
-        }));
-        return [...additions, ...old];
-      });
-      setNotice("Распознано адресов: " + unique.length + ". Пароли из TXT не сохранялись и не использовались.");
-    };
+    reader.onload = () => saveAccountSet(String(reader.result || ""));
+    reader.onerror = () => setNotice("Не удалось прочитать файл аккаунтов.");
     reader.readAsText(file, "UTF-8");
+  }
+  async function publishQueueItem(runId: number, index: number, queue: string[], queueAccounts: ParsedAccount[], intervalMinutes: number, videoUrl: string) {
+    if (timingRunIdRef.current !== runId) return;
+    const account = queueAccounts[index % queueAccounts.length];
+    try {
+      const result = await window.api!.publishComment(videoUrl, queue[index], account, index);
+      if (timingRunIdRef.current !== runId) return;
+      if (!result.success) {
+        timingRunIdRef.current += 1;
+        setRunning(false);
+        setNotice(result.error || `Не удалось отправить комментарий ${index + 1}. Очередь остановлена.`);
+        return;
+      }
+      if (index + 1 >= queue.length) {
+        setRunning(false);
+        setNotice(`Очередь завершена. Отправлено комментариев: ${queue.length}.`);
+        return;
+      }
+      setNotice(`Отправлен комментарий ${index + 1} из ${queue.length}${result.channelName ? ` от имени «${result.channelName}»` : ""}. Следующий через ${intervalMinutes} мин.`);
+      timingTimeoutRef.current = setTimeout(() => {
+        void publishQueueItem(runId, index + 1, queue, queueAccounts, intervalMinutes, videoUrl);
+      }, intervalMinutes * 60 * 1000);
+    } catch (error) {
+      if (timingRunIdRef.current !== runId) return;
+      timingRunIdRef.current += 1;
+      setRunning(false);
+      setNotice(error instanceof Error ? `Ошибка публикации: ${error.message}` : "Ошибка публикации. Очередь остановлена.");
+    }
+  }
+  function startTimingQueue() {
+    const queue = comments[selectedVideo] || [];
+    const queueAccounts = accountSets[selectedAccountSetIndex]?.accounts || [];
+    const videoUrl = videos.find(video => video.id === selectedVideo)?.url;
+    if (!queue.length) { setNotice("Сначала выберите видео с комментариями."); return; }
+    if (!videoUrl) { setNotice("Не удалось найти ссылку на выбранное видео."); return; }
+    if (!queueAccounts.length) { setNotice("Сначала импортируйте набор аккаунтов."); return; }
+    if (!window.api) { setNotice("Запуск очереди доступен в установленной версии приложения."); return; }
+    if (timingTimeoutRef.current) clearTimeout(timingTimeoutRef.current);
+    const runId = timingRunIdRef.current + 1;
+    timingRunIdRef.current = runId;
+    setRunning(true);
+    setNotice("");
+    void publishQueueItem(runId, 0, queue, queueAccounts, interval, videoUrl);
+  }
+  function pauseTimingQueue() {
+    timingRunIdRef.current += 1;
+    if (timingTimeoutRef.current) clearTimeout(timingTimeoutRef.current);
+    timingTimeoutRef.current = null;
+    setRunning(false);
+    setNotice("Очередь приостановлена.");
   }
   function addAccount() {
     const email = accountName.trim();
@@ -203,7 +295,7 @@ export default function App() {
           {filteredVideos.length ? <div className="video-grid">{filteredVideos.map(v => <article className={"video-card " + (selectedVideo === v.id ? "selected" : "")} key={v.id} onClick={() => setSelectedVideo(v.id)}><div className="video-cover"><div className="cover-icon"><Film size={25}/></div><span>YOUTUBE PROJECT</span><button className="more" onClick={e => { e.stopPropagation(); setVideos(old => old.filter(x => x.id !== v.id)); if (selectedVideo === v.id) setSelectedVideo(""); }}><Trash2 size={15}/></button></div><div className="video-info"><b>{v.title}</b><span>{v.added} <i/> {(comments[v.id] || []).length} комментариев</span><a href={v.url} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()}>Открыть видео <ArrowUpRight size={13}/></a></div></article>)}</div> : <Empty icon={<Film/>} title="Пока нет видео" text="Добавьте ссылку выше, чтобы создать первый проект."/>}
         </>}
         {tab === "comments" && <><section className="panel"><div className="panel-title"><div><h2>Библиотека комментариев</h2><p>Каждая непустая строка текстового файла станет отдельным комментарием.</p></div><span className="soft-tag"><FileText size={13}/> TXT импорт</span></div><label className="field-label">Выберите видео</label><select className="select" value={selectedVideo} onChange={e => setSelectedVideo(e.target.value)}><option value="">Выберите проект…</option>{videos.map(v => <option key={v.id} value={v.id}>{v.title}</option>)}</select><div className="upload-zone" onClick={() => selectedVideo && fileRef.current?.click()}><input ref={fileRef} type="file" accept=".txt,text/plain" hidden onChange={e => importComments(e.target.files?.[0])}/><div className="upload-icon"><Upload size={20}/></div><b>Нажмите, чтобы загрузить TXT-файл</b><span>UTF-8 · один комментарий на строку</span></div></section><section className="panel">
-            <div className="panel-title"><div><h2>Опубликовать один комментарий</h2><p>Публикация выполняется только после нажатия кнопки. Автоматическая отправка очереди и переключение аккаунтов не выполняются.</p></div><span className="soft-tag"><ShieldCheck size={13}/> Ручное подтверждение</span></div>
+            <div className="panel-title"><div><h2>Опубликовать один комментарий</h2><p>Опубликуйте отдельный комментарий вручную или настройте последовательную очередь во вкладке «Тайминги».</p></div><span className="soft-tag"><ShieldCheck size={13}/> Ручная публикация</span></div>
             <label className="field-label">Видео</label>
             <select className="select" value={selectedVideo} onChange={e => setSelectedVideo(e.target.value)}><option value="">Выберите проект…</option>{videos.map(v => <option key={v.id} value={v.id}>{v.title}</option>)}</select>
             <label className="field-label">Google-аккаунт</label>
@@ -217,6 +309,17 @@ export default function App() {
             <p className="field-note">Важно: YouTube публикует от имени канала, связанного с текущей OAuth-сессией; выбор канала здесь проверяет доступ, но не переключает личность публикации. Перед отправкой убедитесь, что в Google авторизован нужный канал. YouTube может отклонить комментарий из-за настроек видео, ограничений аккаунта или квоты.</p>
           </section>{activeVideo && <section className="panel list-panel"><div className="panel-title"><div><h2>{activeVideo.title}</h2><p>Загруженные строки комментариев</p></div><span className="count-pill">{(comments[selectedVideo] || []).length} шт.</span></div>{(comments[selectedVideo] || []).length ? <div className="comment-list">{(comments[selectedVideo] || []).map((c, i) => <div className="comment-row" key={i}><span>{String(i + 1).padStart(2, "0")}</span><p>{c}</p></div>)}</div> : <Empty icon={<MessageSquareText/>} title="Комментариев пока нет" text="Загрузите текстовый файл, чтобы наполнить проект."/>}</section>}</>}
         {tab === "accounts" && <>
+          <section className="panel">
+            <div className="panel-title"><div><h2>Импорт аккаунтов</h2><p>Каждая строка в формате email|password станет аккаунтом в новом наборе.</p></div><span className="soft-tag"><Users size={13}/> TXT или текст</span></div>
+            <label className="field-label">Название набора</label>
+            <input className="text-input" value={accountSetName} onChange={e => setAccountSetName(e.target.value)} placeholder="Например, Основной набор"/>
+            <label className="field-label">Строки аккаунтов</label>
+            <textarea className="text-input" style={{minHeight:120,resize:"vertical"}} value={accountText} onChange={e => setAccountText(e.target.value)} placeholder={"user@example.com|password\nanother@example.com|password"}/>
+            <button className="primary-button" style={{marginTop:14}} onClick={() => saveAccountSet(accountText)} disabled={!accountText.trim()}><Plus size={16}/> Сохранить набор</button>
+            <input ref={accountFileRef} type="file" accept=".txt,text/plain" hidden onChange={e => { importAccounts(e.target.files?.[0]); e.currentTarget.value = ""; }}/>
+            <button className="secondary-button" style={{marginTop:14,marginLeft:8}} onClick={() => accountFileRef.current?.click()}><Upload size={15}/> Загрузить TXT</button>
+            {accountSets.length > 0 && <p className="field-note">Импортировано наборов: {accountSets.length}. В Electron пароли сохраняются в зашифрованном виде.</p>}
+          </section>
           <section className="panel">
             <div className="panel-title"><div><h2>Подключение Google</h2><p>Войдите в Google через системный браузер. Пароль приложение не получает и не хранит.</p></div><span className="soft-tag"><ShieldCheck size={13}/> OAuth 2.0</span></div>
             <div className="oauth-note"><ShieldCheck size={19}/><div><b>Официальная авторизация Google</b><p>Нужен OAuth Client ID типа Desktop app из вашего проекта Google Cloud. Приложение запросит доступ к YouTube для публикации выбранного комментария. Пароль Google не передаётся приложению.</p></div></div>
@@ -241,8 +344,16 @@ export default function App() {
           </section>
           <section className="panel"><div className="panel-title"><div><h2>Использование квоты</h2><p>Лимиты YouTube Data API задаются для проекта Google Cloud.</p></div><span className="soft-tag"><Gauge size={13}/> Контроль лимита</span></div><div className="quota-info"><b>Точный остаток квоты не предоставляется YouTube Data API по API-ключу</b><p>Проверка ключа расходует 1 единицу квоты. Активный ключ используется и для получения названия добавляемого видео. При превышении дневного лимита приложение покажет ошибку и не переключит ключ автоматически. Фактический расход и остаток смотрите в Google Cloud Console.</p><a href="https://console.cloud.google.com/apis/api/youtube.googleapis.com/quotas" target="_blank" rel="noreferrer">Открыть квоты YouTube Data API <ArrowUpRight size={13}/></a></div></section>
         </>}
-        {tab === "timings" && <><section className="panel timing-panel"><div className="panel-title"><div><h2>Интервал очереди</h2><p>Задайте временной шаг между элементами подготовленной очереди.</p></div><span className="soft-tag"><Clock3 size={13}/> Планировщик</span></div><div className="interval-display"><div><span>Интервал между действиями</span><strong>{interval} <small>мин</small></strong></div><div className="interval-control"><button onClick={() => setInterval(v => Math.max(1, v - 1))}>−</button><input type="range" min="1" max="120" value={interval} onChange={e => setInterval(Number(e.target.value))}/><button onClick={() => setInterval(v => Math.min(120, v + 1))}>+</button></div></div><div className="quick-intervals">{[5,10,15,30,60].map(n => <button className={interval === n ? "chosen" : ""} key={n} onClick={() => setInterval(n)}>{n} мин</button>)}</div><div className="queue-summary"><div><Gauge size={18}/><span>Ориентировочно за час</span><b>{Math.floor(60 / interval)} действий</b></div><div><Activity size={18}/><span>Состояние планировщика</span><b>{running ? "План настроен" : "На паузе"}</b></div></div><button className={running ? "secondary-button" : "primary-button"} onClick={() => setRunning(v => !v)}>{running ? <><Pause size={16}/> Приостановить план</> : <><Play size={16}/> Активировать план</>}</button><p className="field-note">Это настройка интервала для планирования и напоминаний. Автоматическая массовая отправка комментариев и ротация учётных записей не выполняются.</p></section><section className="panel"><div className="panel-title"><div><h2>Как работает очередь</h2><p>Порядок подготовки публикаций.</p></div></div><div className="steps"><div><span>01</span><div><b>Выберите видео и подготовьте тексты</b><p>Импортируйте комментарии и проверьте содержимое.</p></div></div><div><span>02</span><div><b>Подключите нужный канал</b><p>Используйте официальный доступ Google OAuth.</p></div></div><div><span>03</span><div><b>Проверяйте и публикуйте вручную</b><p>Перед каждой публикацией убедитесь, что текст и канал выбраны верно.</p></div></div></div></section></>}
-        <footer>COMMENTATOR <span>·</span> Рабочее пространство для авторов <span className="footer-right">v1.0.1</span></footer>
+        {tab === "timings" && <><section className="panel timing-panel"><div className="panel-title"><div><h2>Интервал очереди</h2><p>Комментарии публикуются по очереди с заданной паузой.</p></div><span className="soft-tag"><Clock3 size={13}/> Планировщик</span></div>
+          <label className="field-label">Видео с комментариями</label>
+          <select className="select" value={selectedVideo} onChange={e => setSelectedVideo(e.target.value)}><option value="">Выберите проект…</option>{videos.map(video => <option key={video.id} value={video.id}>{video.title} · {(comments[video.id] || []).length} комментариев</option>)}</select>
+          <label className="field-label">Набор аккаунтов</label>
+          <select className="select" value={String(selectedAccountSetIndex)} onChange={e => setSelectedAccountSetIndex(Number(e.target.value))}><option value="">Выберите набор…</option>{accountSets.map((set, index) => <option key={`${set.name}-${index}`} value={index}>{set.name} · {set.accounts.length} аккаунтов</option>)}</select>
+          <div className="interval-display"><div><span>Интервал между публикациями</span><strong>{interval} <small>мин</small></strong></div><div className="interval-control"><button onClick={() => setInterval(v => Math.max(1, v - 1))}>−</button><input type="range" min="1" max="120" value={interval} onChange={e => setInterval(Number(e.target.value) || 1)}/><button onClick={() => setInterval(v => Math.min(120, v + 1))}>+</button></div></div><div className="quick-intervals">{[5,10,15,30,60].map(n => <button className={interval === n ? "chosen" : ""} key={n} onClick={() => setInterval(n)}>{n} мин</button>)}</div><div className="queue-summary"><div><Gauge size={18}/><span>В очереди</span><b>{(comments[selectedVideo] || []).length} комментариев</b></div><div><Activity size={18}/><span>Состояние планировщика</span><b>{running ? "Выполняется" : "На паузе"}</b></div></div>
+          <button className={running ? "secondary-button" : "primary-button"} onClick={running ? pauseTimingQueue : startTimingQueue}>{running ? <><Pause size={16}/> Приостановить</> : <><Play size={16}/> Запустить</>}</button>
+          <p className="field-note">Запуск отправляет первый комментарий сразу, затем ждёт выбранный интервал. Аккаунты набора используются по порядку и зацикливаются; очередь остановится после последнего комментария.</p>
+        </section><section className="panel"><div className="panel-title"><div><h2>Как работает очередь</h2><p>Порядок публикации.</p></div></div><div className="steps"><div><span>01</span><div><b>Выберите видео и подготовьте тексты</b><p>Импортируйте комментарии и проверьте содержимое.</p></div></div><div><span>02</span><div><b>Импортируйте набор аккаунтов</b><p>Строки email|password сохраняются в выбранном наборе.</p></div></div><div><span>03</span><div><b>Запустите очередь</b><p>Комментарии публикуются последовательно с заданным интервалом.</p></div></div></div></section></>}
+        <footer>COMMENTATOR <span>·</span> Рабочее пространство для авторов <span className="footer-right">v1.0.4</span></footer>
       </div>
     </main>
   </div>;

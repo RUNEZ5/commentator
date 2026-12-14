@@ -1,9 +1,17 @@
 const { app, BrowserWindow, shell, ipcMain, safeStorage } = require("electron");
 const crypto = require("node:crypto");
 const http = require("node:http");
+const fsSync = require("node:fs");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const { autoUpdater } = require("electron-updater");
+const playwrightBrowsersPath = app.isPackaged
+  ? path.join(process.resourcesPath, "playwright-browsers")
+  : path.join(__dirname, "..", "playwright-browsers");
+if (app.isPackaged || fsSync.existsSync(playwrightBrowsersPath)) {
+  process.env.PLAYWRIGHT_BROWSERS_PATH = playwrightBrowsersPath;
+}
+const { chromium } = require("playwright");
 
 let mainWindow;
 let updateWindow;
@@ -11,6 +19,7 @@ let updateInProgress = false;
 const keyStorePath = () => path.join(app.getPath("userData"), "active-api-key.enc");
 const keyMetaPath = () => path.join(app.getPath("userData"), "active-api-key-meta.json");
 const oauthStorePath = () => path.join(app.getPath("userData"), "google-accounts.enc");
+const accountSetsPath = () => path.join(app.getPath("userData"), "account-sets.enc");
 async function readOAuthAccounts() {
   try { const encrypted = await fs.readFile(oauthStorePath()); return JSON.parse(safeStorage.decryptString(encrypted)); }
   catch { return []; }
@@ -97,6 +106,119 @@ async function youtubeApiRequest(resource, params) {
   }
   return { ok: true, data };
 }
+
+async function publishComment(videoUrl, comment, account, channelIndex) {
+  let browser;
+  let result;
+  try {
+    if (typeof videoUrl !== "string" || typeof comment !== "string" || !comment.trim()) {
+      throw new Error("Укажите ссылку на видео и непустой текст комментария.");
+    }
+    if (!account || typeof account.email !== "string" || typeof account.password !== "string" || !account.email || !account.password) {
+      throw new Error("Для публикации нужны email и пароль аккаунта.");
+    }
+    if (!Number.isInteger(channelIndex) || channelIndex < 0) {
+      throw new Error("Некорректный индекс канала.");
+    }
+    const targetUrl = new URL(videoUrl);
+    if (!["youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"].includes(targetUrl.hostname)) {
+      throw new Error("Ссылка должна вести на YouTube.");
+    }
+
+    browser = await chromium.launch({ headless: false });
+    const authFile = path.join(
+      app.getPath("userData"),
+      "youtube-session-" + crypto.createHash("sha256").update(account.email.toLowerCase()).digest("hex") + ".enc"
+    );
+    let storageState;
+    try { storageState = JSON.parse(safeStorage.decryptString(await fs.readFile(authFile))); }
+    catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+    const context = await browser.newContext(storageState ? { storageState } : {});
+    const page = await context.newPage();
+    const avatarSelector = "ytd-masthead #avatar-btn";
+    await page.goto("https://www.youtube.com/", { waitUntil: "domcontentloaded" });
+    if (!(await page.locator(avatarSelector).count())) {
+      await page.goto("https://accounts.google.com/signin/v2/identifier?service=youtube", { waitUntil: "domcontentloaded" });
+      const emailInput = page.locator('input[type="email"]');
+      await emailInput.waitFor({ state: "visible", timeout: 30000 });
+      await emailInput.fill(account.email);
+      await emailInput.press("Enter");
+      const passwordInput = page.locator('input[type="password"]');
+      await passwordInput.waitFor({ state: "visible", timeout: 30000 });
+      await passwordInput.fill(account.password);
+      await passwordInput.press("Enter");
+      await page.waitForURL(url => ["youtube.com", "www.youtube.com", "m.youtube.com"].includes(url.hostname), { timeout: 120000 });
+    }
+    await page.locator(avatarSelector).waitFor({ state: "visible", timeout: 30000 });
+    if (!safeStorage.isEncryptionAvailable()) throw new Error("Не удалось безопасно сохранить сессию Google на этом компьютере.");
+    const encryptedState = safeStorage.encryptString(JSON.stringify(await context.storageState()));
+    await fs.writeFile(authFile, encryptedState, { mode: 0o600 });
+
+    await page.goto("https://www.youtube.com/channel_switcher", { waitUntil: "domcontentloaded" });
+    const channelItems = page.locator("ytd-account-item-renderer");
+    await channelItems.first().waitFor({ state: "visible", timeout: 30000 });
+    const channelCount = await channelItems.count();
+    if (!channelCount) throw new Error("Не удалось определить доступные YouTube-каналы аккаунта.");
+    const selectedChannelIndex = channelIndex % channelCount;
+    const selectedChannel = channelItems.nth(selectedChannelIndex);
+    const channelName = (await selectedChannel.locator("#channel-title").textContent())?.trim() || `Канал ${selectedChannelIndex + 1}`;
+    await selectedChannel.click();
+
+    await page.goto(videoUrl, { waitUntil: "domcontentloaded" });
+    const commentBox = page.locator("ytd-comment-simplebox-renderer #contenteditable-root");
+    await commentBox.waitFor({ state: "visible", timeout: 45000 });
+    await commentBox.click();
+    await commentBox.fill(comment);
+    await page.locator("ytd-comment-simplebox-renderer #submit-button").click();
+    result = { success: true, channelName };
+  } catch (error) {
+    result = { success: false, error: error instanceof Error ? error.message : String(error) };
+  } finally {
+    if (browser) {
+      try { await browser.close(); }
+      catch (error) {
+        const closeError = error instanceof Error ? error.message : String(error);
+        result = result?.success
+          ? { success: false, error: "Не удалось закрыть браузер: " + closeError }
+          : { ...result, error: `${result?.error || "Ошибка публикации"}; не удалось закрыть браузер: ${closeError}` };
+      }
+    }
+  }
+  return result || { success: false, error: "Не удалось выполнить публикацию." };
+}
+
+ipcMain.handle("publish-comment", async (_event, videoUrl, comment, account, channelIndex) => {
+  return publishComment(videoUrl, comment, account, channelIndex);
+});
+
+ipcMain.handle("account-sets:load", async () => {
+  if (!safeStorage.isEncryptionAvailable()) return { success: false, error: "Защищённое хранилище недоступно." };
+  try {
+    const encrypted = await fs.readFile(accountSetsPath());
+    return { success: true, accountSets: JSON.parse(safeStorage.decryptString(encrypted)) };
+  } catch (error) {
+    if (error.code === "ENOENT") return { success: true, accountSets: [] };
+    return { success: false, error: error.message || "Не удалось прочитать защищённые наборы аккаунтов." };
+  }
+});
+ipcMain.handle("account-sets:save", async (_event, accountSets) => {
+  if (!safeStorage.isEncryptionAvailable()) return { success: false, error: "Защищённое хранилище недоступно." };
+  if (!Array.isArray(accountSets) || !accountSets.every(set =>
+    set && typeof set.name === "string" && Array.isArray(set.accounts) &&
+    set.accounts.every(account => account && typeof account.email === "string" && typeof account.password === "string")
+  )) {
+    return { success: false, error: "Некорректный формат набора аккаунтов." };
+  }
+  try {
+    const encrypted = safeStorage.encryptString(JSON.stringify(accountSets));
+    await fs.writeFile(accountSetsPath(), encrypted, { mode: 0o600 });
+    return { success: true };
+  } catch (error) {
+    return { success: false, error: error.message || "Не удалось сохранить защищённые наборы аккаунтов." };
+  }
+});
 
 ipcMain.handle("oauth:list", async () => {
   const accounts = await readOAuthAccounts();

@@ -1,7 +1,7 @@
 {
   "name": "commentator",
   "private": true,
-  "version": "1.0.3",
+  "version": "1.0.4",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
@@ -9,8 +9,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "app:dev": "concurrently -k \"vite --host 127.0.0.1\" \"wait-on http://127.0.0.1:5173 && electron .\"",
-    "app:dist": "npm run build && electron-builder --win nsis",
-    "app:win": "npm run build && electron-builder --win nsis"
+    "app:dist": "node scripts/install-playwright-browser.cjs && npm run build && electron-builder --win nsis",
+    "app:win": "node scripts/install-playwright-browser.cjs && npm run build && electron-builder --win nsis"
   },
   "dependencies": {
     "@vitejs/plugin-react": "latest",
@@ -18,7 +18,9 @@
     "react": "latest",
     "react-dom": "latest",
     "lucide-react": "latest",
-    "electron-updater": "^6.6.2"
+    "electron-updater": "^6.6.2",
+    "playwright": "^1.66.0",
+    "playwright-core": "^1.66.0"
   },
   "devDependencies": {
     "typescript": "latest",
@@ -34,6 +36,7 @@
     "productName": "Commentator",
     "directories": { "output": "release" },
     "files": ["dist/**/*", "electron/**/*", "package.json"],
+    "extraResources": [{ "from": "playwright-browsers", "to": "playwright-browsers" }],
     "asar": true,
     "win": { "target": [{ "target": "nsis", "arch": ["x64"] }] },
     "nsis": {
